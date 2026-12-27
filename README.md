@@ -35,13 +35,14 @@ Set these in the Render service's Environment page. Never commit them to Git:
 - `BOT_TOKEN`: token of the dedicated Telegram bot that will own this Mini App.
 - `ADMIN_ID`: numeric Telegram ID of the administrator.
 - `RENDER_EXTERNAL_URL`: supplied automatically by Render. For other hosts, set `PUBLIC_BASE_URL` to the public HTTPS app URL.
+- `TELEGRAM_WEBHOOK_ENABLED`: set to `true` only after replacing any exposed bot token in BotFather and updating `BOT_TOKEN` in Render.
 - `APP_ENV`: `production`.
 
 Do not send bot tokens or database passwords in chat. Store them only in the hosting provider's secret environment settings. If a token has been exposed, revoke it with BotFather and replace it in Render before relying on the bot integration.
 
 ## Telegram integration
 
-On startup, the app registers its HTTPS webhook using Telegram's `secret_token` header validation and configures the global Bot Menu Button as a Web App. The bot responds to `/start` and `/help` with an Open App button. It uses the same public URL as the deployed Mini App.
+When `TELEGRAM_WEBHOOK_ENABLED=true`, the app registers its HTTPS webhook using Telegram's `secret_token` header validation and configures the global Bot Menu Button as a Web App. The bot responds to `/start` and `/help` with an Open App button. It uses the same public URL as the deployed Mini App.
 
 ## Local development
 
