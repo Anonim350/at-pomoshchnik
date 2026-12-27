@@ -716,6 +716,17 @@ async def admin_plans(x_telegram_init_data: str = Header(default="")):
     return [dict(x) for x in rows]
 
 
+@app.get("/api/admin/promos")
+async def admin_promos(x_telegram_init_data: str = Header(default="")):
+    await require_admin(x_telegram_init_data)
+    async with pool.acquire() as conn:
+        rows=await conn.fetch("""
+            SELECT code,bonus_stars,max_uses,uses_count,expires_at,is_active,created_at
+            FROM promo_codes ORDER BY created_at DESC LIMIT 100
+        """)
+    return [dict(x) for x in rows]
+
+
 @app.post("/api/admin/users/{telegram_id}/block")
 async def admin_block_user(telegram_id: int, body: AdminBlockRequest, x_telegram_init_data: str = Header(default="")):
     admin_id = await require_admin(x_telegram_init_data)
