@@ -200,6 +200,136 @@ async def register_chat_target(update: dict):
                 """, int(chat_id))
 
 
+async def process_group_auto_reply(message: dict):
+    chat=message.get("chat") or {}
+    sender=message.get("from") or {}
+    text_value=(message.get("text") or "").strip()
+    if chat.get("type") not in ("group","supergroup") or not text_value or sender.get("is_bot"):
+        return
+    async with pool.acquire() as conn:
+        owner_id=await conn.fetchval("""
+            SELECT telegram_id FROM campaign_targets
+            WHERE chat_id=$1 AND is_enabled=TRUE AND bot_is_admin=TRUE
+              AND posting_permission_verified=TRUE
+            ORDER BY created_at DESC LIMIT 1
+        """,int(chat["id"]))
+        if not owner_id:
+            return
+        settings=await conn.fetchrow("""
+            SELECT enabled,mode,default_reply FROM auto_reply_settings WHERE telegram_id=$1
+        """,owner_id)
+        if not settings or not settings["enabled"]:
+            return
+        rules=await conn.fetch("""
+            SELECT trigger_text,reply_text,match_type FROM auto_reply_rules
+            WHERE telegram_id=$1 AND is_enabled=TRUE ORDER BY priority DESC,created_at DESC
+        """,owner_id)
+    lowered=text_value.casefold()
+    reply=None
+    for rule in rules:
+        trigger=rule["trigger_text"].casefold()
+        matched=(lowered==trigger if rule["match_type"]=="exact" else lowered.startswith(trigger) if rule["match_type"]=="starts_with" else trigger in lowered)
+        if matched:
+            reply=rule["reply_text"]
+            break
+    if reply:
+        await telegram_api("sendMessage",{
+            "chat_id":chat["id"],
+            "text":reply,
+            "reply_to_message_id":message.get("message_id"),
+            "allow_sending_without_reply":True
+        })
+
+
+async def handle_telegram_update(update: dict):
+    if update.get("my_chat_member"):
+        await register_chat_target(update)
+        return
+    if update.get("pre_checkout_query"):
+        await answer_pre_checkout(update["pre_checkout_query"])
+        return
+    message = update.get("message") or {}
+    payment = message.get("successful_payment")
+    if payment:
+        await finalize_successful_payment(message)
+        return
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    if not chat_id:
+        return
+    text = (message.get("text") or "").strip()
+    command = text.split(maxsplit=1)[0].split("@", 1)[0].lower() if text else ""
+    if command in ("/start", "/help"):
+        await send_start_message(chat_id, (message.get("from") or {}).get("first_name", ""))
+    elif text and chat.get("type") == "private":
+        await telegram_api("sendMessage", {
+            "chat_id": chat_id,
+            "text": "Для работы с функциями Bat-Помощника откройте приложение кнопкой ниже или через меню Telegram.",
+            "reply_markup": {"inline_keyboard": [[{"text": "Открыть приложение", "web_app": {"url": WEBAPP_URL}}]]},
+        })
+    elif text:
+        await process_group_auto_reply(message)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global pool
+    if DATABASE_URL:
+        try:
+            pool = await asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=5, command_timeout=15)
+            log.info("Database connection pool initialized")
+        except Exception:
+            log.exception("Database connection failed")
+    else:
+        log.warning("DATABASE_URL is not configured")
+    await configure_telegram()
+    yield
+    if pool:
+        await pool.close()
+
+
+app = FastAPI(title="Bat-Помощник API", version="0.3.0", lifespan=lifespan)
+
+
+def current_user(init_data: str):
+    try:
+        return validate_init_data(init_data, BOT_TOKEN)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid Telegram authentication data")
+
+
+def require_pool():
+    if not pool:
+        raise HTTPException(status_code=503, detail="Database is not configured or unavailable")
+
+
+async def ensure_user(user: dict):
+    require_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("""
+            INSERT INTO app_users (telegram_id, first_name, last_name, username, photo_url, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+            ON CONFLICT (telegram_id) DO UPDATE SET
+              first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name,
+              username=EXCLUDED.username, photo_url=EXCLUDED.photo_url, updated_at=NOW()
+        """, int(user["id"]), user.get("first_name", ""), user.get("last_name"), user.get("username"), user.get("photo_url"))
+        await conn.execute("""
+            INSERT INTO wallet_accounts (telegram_id, balance_stars, updated_at)
+            VALUES ($1, 0, NOW()) ON CONFLICT (telegram_id) DO NOTHING
+        """, int(user["id"]))
+        row = await conn.fetchrow("""
+            SELECT telegram_id, first_name, last_name, username, photo_url, language_code, is_blocked
+            FROM app_users WHERE telegram_id=$1
+        """, int(user["id"]))
+        if row["is_blocked"]:
+            raise HTTPException(status_code=403, detail="Доступ к приложению ограничен администратором")
+        return dict(row)
+
+
+class InvoiceRequest(BaseModel):
+    plan_code: str
+
+
 class CampaignCreateRequest(BaseModel):
     title: str
     message_text: str
@@ -339,134 +469,6 @@ async def delete_auto_reply_rule(rule_id: int, x_telegram_init_data: str = Heade
     return {"ok":True}
 
 
-async def process_group_auto_reply(message: dict):
-    chat=message.get("chat") or {}
-    sender=message.get("from") or {}
-    text_value=(message.get("text") or "").strip()
-    if chat.get("type") not in ("group","supergroup") or not text_value or sender.get("is_bot"):
-        return
-    async with pool.acquire() as conn:
-        owner_id=await conn.fetchval("""
-            SELECT telegram_id FROM campaign_targets
-            WHERE chat_id=$1 AND is_enabled=TRUE AND bot_is_admin=TRUE
-              AND posting_permission_verified=TRUE
-            ORDER BY created_at DESC LIMIT 1
-        """,int(chat["id"]))
-        if not owner_id:
-            return
-        settings=await conn.fetchrow("""
-            SELECT enabled,mode,default_reply FROM auto_reply_settings WHERE telegram_id=$1
-        """,owner_id)
-        if not settings or not settings["enabled"]:
-            return
-        rules=await conn.fetch("""
-            SELECT trigger_text,reply_text,match_type FROM auto_reply_rules
-            WHERE telegram_id=$1 AND is_enabled=TRUE ORDER BY priority DESC,created_at DESC
-        """,owner_id)
-    lowered=text_value.casefold()
-    reply=None
-    for rule in rules:
-        trigger=rule["trigger_text"].casefold()
-        matched=(lowered==trigger if rule["match_type"]=="exact" else lowered.startswith(trigger) if rule["match_type"]=="starts_with" else trigger in lowered)
-        if matched:
-            reply=rule["reply_text"]
-            break
-    if reply:
-        await telegram_api("sendMessage",{
-            "chat_id":chat["id"],
-            "text":reply,
-            "reply_to_message_id":message.get("message_id"),
-            "allow_sending_without_reply":True
-        })
-
-
-async def handle_telegram_update(update: dict):
-    if update.get("my_chat_member"):
-        await register_chat_target(update)
-        return
-    if update.get("pre_checkout_query"):
-        await answer_pre_checkout(update["pre_checkout_query"])
-        return
-    message = update.get("message") or {}
-    payment = message.get("successful_payment")
-    if payment:
-        await finalize_successful_payment(message)
-        return
-    chat = message.get("chat") or {}
-    chat_id = chat.get("id")
-    if not chat_id:
-        return
-    text = (message.get("text") or "").strip()
-    command = text.split(maxsplit=1)[0].split("@", 1)[0].lower() if text else ""
-    if command in ("/start", "/help"):
-        await send_start_message(chat_id, (message.get("from") or {}).get("first_name", ""))
-    elif text and chat.get("type") == "private":
-        await telegram_api("sendMessage", {
-            "chat_id": chat_id,
-            "text": "Для работы с функциями Bat-Помощника откройте приложение кнопкой ниже или через меню Telegram.",
-            "reply_markup": {"inline_keyboard": [[{"text": "Открыть приложение", "web_app": {"url": WEBAPP_URL}}]]},
-        })
-    elif text:
-        await process_group_auto_reply(message)
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    global pool
-    if DATABASE_URL:
-        try:
-            pool = await asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=5, command_timeout=15)
-            log.info("Database connection pool initialized")
-        except Exception:
-            log.exception("Database connection failed")
-    else:
-        log.warning("DATABASE_URL is not configured")
-    await configure_telegram()
-    yield
-    if pool:
-        await pool.close()
-
-
-app = FastAPI(title="Bat-Помощник API", version="0.3.0", lifespan=lifespan)
-
-
-def current_user(init_data: str):
-    try:
-        return validate_init_data(init_data, BOT_TOKEN)
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid Telegram authentication data")
-
-
-def require_pool():
-    if not pool:
-        raise HTTPException(status_code=503, detail="Database is not configured or unavailable")
-
-
-async def ensure_user(user: dict):
-    require_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("""
-            INSERT INTO app_users (telegram_id, first_name, last_name, username, photo_url, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-            ON CONFLICT (telegram_id) DO UPDATE SET
-              first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name,
-              username=EXCLUDED.username, photo_url=EXCLUDED.photo_url, updated_at=NOW()
-        """, int(user["id"]), user.get("first_name", ""), user.get("last_name"), user.get("username"), user.get("photo_url"))
-        await conn.execute("""
-            INSERT INTO wallet_accounts (telegram_id, balance_stars, updated_at)
-            VALUES ($1, 0, NOW()) ON CONFLICT (telegram_id) DO NOTHING
-        """, int(user["id"]))
-        row = await conn.fetchrow("""
-            SELECT telegram_id, first_name, last_name, username, photo_url, language_code, is_blocked
-            FROM app_users WHERE telegram_id=$1
-        """, int(user["id"]))
-        if row["is_blocked"]:
-            raise HTTPException(status_code=403, detail="Доступ к приложению ограничен администратором")
-        return dict(row)
-
-
-class InvoiceRequest(BaseModel):
-    plan_code: str
 
 
 @app.get("/health")
