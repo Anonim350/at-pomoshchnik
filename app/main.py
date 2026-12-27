@@ -48,7 +48,7 @@ async def configure_telegram():
         await telegram_api("setWebhook", {
             "url": f"{WEBAPP_URL}/telegram/webhook",
             "secret_token": WEBHOOK_SECRET,
-            "allowed_updates": ["message", "pre_checkout_query"],
+            "allowed_updates": ["message", "pre_checkout_query", "my_chat_member"],
             "drop_pending_updates": False,
         })
         await telegram_api("setChatMenuButton", {
@@ -154,7 +154,111 @@ async def finalize_successful_payment(message: dict):
         log.exception("Could not send payment confirmation message")
 
 
+async def register_chat_target(update: dict):
+    change = update.get("my_chat_member") or {}
+    chat = change.get("chat") or {}
+    actor = change.get("from") or {}
+    new_member = change.get("new_chat_member") or {}
+    chat_id = chat.get("id")
+    owner_id = actor.get("id")
+    chat_type = chat.get("type")
+    status = new_member.get("status")
+    if not chat_id or not owner_id or chat_type not in ("channel", "group", "supergroup"):
+        return
+    bot_is_admin = status in ("administrator", "creator")
+    if chat_type == "channel":
+        posting_ok = bot_is_admin and bool(new_member.get("can_post_messages", False))
+    else:
+        posting_ok = bot_is_admin and bool(new_member.get("can_send_messages", True))
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("""
+                INSERT INTO app_users (telegram_id,first_name,last_name,username,created_at,updated_at)
+                VALUES ($1,$2,$3,$4,NOW(),NOW())
+                ON CONFLICT (telegram_id) DO UPDATE SET
+                  first_name=EXCLUDED.first_name,last_name=EXCLUDED.last_name,
+                  username=EXCLUDED.username,updated_at=NOW()
+            """, int(owner_id), actor.get("first_name",""), actor.get("last_name"), actor.get("username"))
+            await conn.execute("""
+                INSERT INTO wallet_accounts (telegram_id,balance_stars,updated_at)
+                VALUES ($1,0,NOW()) ON CONFLICT (telegram_id) DO NOTHING
+            """, int(owner_id))
+            if bot_is_admin and posting_ok:
+                await conn.execute("""
+                    INSERT INTO campaign_targets
+                      (telegram_id,chat_id,chat_title,chat_type,bot_is_admin,posting_permission_verified,consent_verified_at,is_enabled)
+                    VALUES ($1,$2,$3,$4,TRUE,TRUE,NOW(),TRUE)
+                    ON CONFLICT (telegram_id,chat_id) DO UPDATE SET
+                      chat_title=EXCLUDED.chat_title,chat_type=EXCLUDED.chat_type,
+                      bot_is_admin=TRUE,posting_permission_verified=TRUE,
+                      consent_verified_at=NOW(),is_enabled=TRUE
+                """, int(owner_id), int(chat_id), chat.get("title") or chat.get("username") or str(chat_id), chat_type)
+            else:
+                await conn.execute("""
+                    UPDATE campaign_targets SET bot_is_admin=FALSE,posting_permission_verified=FALSE,
+                      is_enabled=FALSE WHERE chat_id=$1
+                """, int(chat_id))
+
+
+class CampaignCreateRequest(BaseModel):
+    title: str
+    message_text: str
+    button_label: Optional[str] = None
+    button_url: Optional[str] = None
+
+
+@app.get("/api/campaigns")
+async def list_campaigns(x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    async with pool.acquire() as conn:
+        rows=await conn.fetch("""
+            SELECT id,title,message_text,status,starts_at,ends_at,created_at
+            FROM campaigns WHERE telegram_id=$1 ORDER BY created_at DESC LIMIT 50
+        """,user["telegram_id"])
+    return [dict(x) for x in rows]
+
+
+@app.post("/api/campaigns")
+async def create_campaign(body: CampaignCreateRequest, x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    title=body.title.strip()
+    message_text=body.message_text.strip()
+    if not title or len(title)>120 or not message_text or len(message_text)>4000:
+        raise HTTPException(status_code=400,detail="Название до 120 символов, текст от 1 до 4000 символов")
+    if body.button_label and (not body.button_url or not body.button_url.startswith(("https://","http://"))):
+        raise HTTPException(status_code=400,detail="Для кнопки укажите корректную ссылку http или https")
+    if body.button_url and not body.button_label:
+        raise HTTPException(status_code=400,detail="Для ссылки укажите подпись кнопки")
+    async with pool.acquire() as conn:
+        row=await conn.fetchrow("""
+            INSERT INTO campaigns (telegram_id,title,message_text,button_label,button_url,status,created_at,updated_at)
+            VALUES ($1,$2,$3,$4,$5,'draft',NOW(),NOW()) RETURNING id,title,status,created_at
+        """,user["telegram_id"],title,message_text,body.button_label,body.button_url)
+        await conn.execute("""
+            INSERT INTO activity_events (telegram_id,event_type,title,details)
+            VALUES ($1,'campaign','Черновик рекламной кампании создан',jsonb_build_object('campaign_id',$2::bigint))
+        """,user["telegram_id"],row["id"])
+    return dict(row)
+
+
+@app.get("/api/campaign-targets")
+async def list_campaign_targets(x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    async with pool.acquire() as conn:
+        rows=await conn.fetch("""
+            SELECT id,chat_id,chat_title,chat_type,bot_is_admin,posting_permission_verified,is_enabled,consent_verified_at
+            FROM campaign_targets WHERE telegram_id=$1 ORDER BY created_at DESC
+        """,user["telegram_id"])
+    return [dict(x) for x in rows]
+
+
 async def handle_telegram_update(update: dict):
+    if update.get("my_chat_member"):
+        await register_chat_target(update)
+        return
     if update.get("pre_checkout_query"):
         await answer_pre_checkout(update["pre_checkout_query"])
         return
