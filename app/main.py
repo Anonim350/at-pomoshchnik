@@ -229,6 +229,8 @@ async def ensure_user(user: dict):
             SELECT telegram_id, first_name, last_name, username, photo_url, language_code
             FROM app_users WHERE telegram_id=$1
         """, int(user["id"]))
+        if row["is_blocked"]:
+            raise HTTPException(status_code=403, detail="Доступ к приложению ограничен администратором")
         return dict(row)
 
 
@@ -363,6 +365,7 @@ class AdminPromoRequest(BaseModel):
 
 
 async def require_admin(init_data: str):
+    require_pool()
     tg_user = current_user(init_data)
     if not ADMIN_ID or str(tg_user.get("id")) != ADMIN_ID:
         raise HTTPException(status_code=403, detail="Доступ только для администратора")
