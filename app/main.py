@@ -255,6 +255,131 @@ async def list_campaign_targets(x_telegram_init_data: str = Header(default="")):
     return [dict(x) for x in rows]
 
 
+class AutoReplySettingsRequest(BaseModel):
+    enabled: bool = False
+    mode: str = "offline"
+    default_reply: str = ""
+    timezone: str = "Europe/Berlin"
+
+
+class AutoReplyRuleRequest(BaseModel):
+    trigger_text: str
+    reply_text: str
+    match_type: str = "contains"
+    priority: int = 0
+
+
+@app.get("/api/auto-reply/settings")
+async def get_auto_reply_settings(x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    async with pool.acquire() as conn:
+        row=await conn.fetchrow("SELECT enabled,mode,default_reply,timezone,schedule_json FROM auto_reply_settings WHERE telegram_id=$1",user["telegram_id"])
+    return dict(row) if row else {"enabled":False,"mode":"offline","default_reply":"","timezone":"Europe/Berlin","schedule_json":{}}
+
+
+@app.put("/api/auto-reply/settings")
+async def update_auto_reply_settings(body: AutoReplySettingsRequest, x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    if body.mode not in ("offline","busy","scheduled") or len(body.default_reply)>1000 or len(body.timezone)>64:
+        raise HTTPException(status_code=400,detail="Некорректные настройки автоответов")
+    async with pool.acquire() as conn:
+        row=await conn.fetchrow("""
+            INSERT INTO auto_reply_settings (telegram_id,enabled,mode,default_reply,timezone,updated_at)
+            VALUES ($1,$2,$3,$4,$5,NOW())
+            ON CONFLICT (telegram_id) DO UPDATE SET
+              enabled=EXCLUDED.enabled,mode=EXCLUDED.mode,default_reply=EXCLUDED.default_reply,
+              timezone=EXCLUDED.timezone,updated_at=NOW()
+            RETURNING enabled,mode,default_reply,timezone
+        """,user["telegram_id"],body.enabled,body.mode,body.default_reply,body.timezone)
+    return dict(row)
+
+
+@app.get("/api/auto-reply/rules")
+async def list_auto_reply_rules(x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    async with pool.acquire() as conn:
+        rows=await conn.fetch("""
+            SELECT id,trigger_text,reply_text,match_type,priority,is_enabled,created_at
+            FROM auto_reply_rules WHERE telegram_id=$1 ORDER BY priority DESC,created_at DESC
+        """,user["telegram_id"])
+    return [dict(x) for x in rows]
+
+
+@app.post("/api/auto-reply/rules")
+async def create_auto_reply_rule(body: AutoReplyRuleRequest, x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    trigger=body.trigger_text.strip()
+    reply=body.reply_text.strip()
+    if not trigger or len(trigger)>300 or not reply or len(reply)>1000 or body.match_type not in ("exact","contains","starts_with"):
+        raise HTTPException(status_code=400,detail="Проверьте условие и текст ответа")
+    async with pool.acquire() as conn:
+        count=await conn.fetchval("SELECT COUNT(*) FROM auto_reply_rules WHERE telegram_id=$1",user["telegram_id"])
+        if count>=50:
+            raise HTTPException(status_code=400,detail="Достигнут лимит в 50 правил")
+        row=await conn.fetchrow("""
+            INSERT INTO auto_reply_rules (telegram_id,trigger_text,reply_text,match_type,priority)
+            VALUES ($1,$2,$3,$4,$5)
+            RETURNING id,trigger_text,reply_text,match_type,priority,is_enabled,created_at
+        """,user["telegram_id"],trigger,reply,body.match_type,max(-100,min(body.priority,100)))
+    return dict(row)
+
+
+@app.delete("/api/auto-reply/rules/{rule_id}")
+async def delete_auto_reply_rule(rule_id: int, x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    async with pool.acquire() as conn:
+        result=await conn.execute("DELETE FROM auto_reply_rules WHERE id=$1 AND telegram_id=$2",rule_id,user["telegram_id"])
+    if result.endswith("0"):
+        raise HTTPException(status_code=404,detail="Правило не найдено")
+    return {"ok":True}
+
+
+async def process_group_auto_reply(message: dict):
+    chat=message.get("chat") or {}
+    sender=message.get("from") or {}
+    text_value=(message.get("text") or "").strip()
+    if chat.get("type") not in ("group","supergroup") or not text_value or sender.get("is_bot"):
+        return
+    async with pool.acquire() as conn:
+        owner_id=await conn.fetchval("""
+            SELECT telegram_id FROM campaign_targets
+            WHERE chat_id=$1 AND is_enabled=TRUE AND bot_is_admin=TRUE
+              AND posting_permission_verified=TRUE
+            ORDER BY created_at DESC LIMIT 1
+        """,int(chat["id"]))
+        if not owner_id:
+            return
+        settings=await conn.fetchrow("""
+            SELECT enabled,mode,default_reply FROM auto_reply_settings WHERE telegram_id=$1
+        """,owner_id)
+        if not settings or not settings["enabled"]:
+            return
+        rules=await conn.fetch("""
+            SELECT trigger_text,reply_text,match_type FROM auto_reply_rules
+            WHERE telegram_id=$1 AND is_enabled=TRUE ORDER BY priority DESC,created_at DESC
+        """,owner_id)
+    lowered=text_value.casefold()
+    reply=None
+    for rule in rules:
+        trigger=rule["trigger_text"].casefold()
+        matched=(lowered==trigger if rule["match_type"]=="exact" else lowered.startswith(trigger) if rule["match_type"]=="starts_with" else trigger in lowered)
+        if matched:
+            reply=rule["reply_text"]
+            break
+    if reply:
+        await telegram_api("sendMessage",{
+            "chat_id":chat["id"],
+            "text":reply,
+            "reply_to_message_id":message.get("message_id"),
+            "allow_sending_without_reply":True
+        })
+
+
 async def handle_telegram_update(update: dict):
     if update.get("my_chat_member"):
         await register_chat_target(update)
@@ -275,12 +400,14 @@ async def handle_telegram_update(update: dict):
     command = text.split(maxsplit=1)[0].split("@", 1)[0].lower() if text else ""
     if command in ("/start", "/help"):
         await send_start_message(chat_id, (message.get("from") or {}).get("first_name", ""))
-    elif text:
+    elif text and chat.get("type") == "private":
         await telegram_api("sendMessage", {
             "chat_id": chat_id,
             "text": "Для работы с функциями Bat-Помощника откройте приложение кнопкой ниже или через меню Telegram.",
             "reply_markup": {"inline_keyboard": [[{"text": "Открыть приложение", "web_app": {"url": WEBAPP_URL}}]]},
         })
+    elif text:
+        await process_group_auto_reply(message)
 
 
 @asynccontextmanager
