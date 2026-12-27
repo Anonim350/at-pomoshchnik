@@ -87,7 +87,8 @@ async function openAdmin(view='overview') {
  } catch(e) { modalContent.innerHTML='<div class="empty-state">'+esc(e.message)+'</div>'; }
 }
 function action(name) {
- if(name==='admin') openAdmin();\n if(name==='guide') showModal('Инструкция',helpContent());
+ if(name==='admin') openAdmin();
+ if(name==='guide') showModal('Инструкция',helpContent());
  if(name==='support') showModal('Поддержка',`<div class="info-card"><h3>Нужна помощь?</h3><p>Опишите, что произошло, укажите раздел приложения и приложите скриншот ошибки.</p><a class="primary-btn link-btn" href="https://t.me/unowem" target="_blank" rel="noopener">Написать в поддержку ↗</a></div><div class="info-card"><b>Безопасность</b><p>Поддержка никогда не попросит у вас пароль, код Telegram или токен бота.</p></div>`);
  if(name==='topup') showModal('Пополнение и оплата',`<div class="info-card"><h3>Оплата услуг Stars</h3><ol><li>Откройте раздел «Тарифы».</li><li>Выберите нужную услугу и срок.</li><li>Нажмите «Оплатить» и подтвердите счёт в Telegram.</li><li>Дождитесь статуса успешной оплаты — тариф включится автоматически.</li></ol></div><div class="info-card"><h3>Пополнение баланса</h3><p>Отдельное пополнение внутреннего кошелька пока не включено. Сейчас Stars оплачивают выбранный тариф напрямую — не переводите средства вручную.</p></div><button class="primary-btn" data-action="plans">Перейти к тарифам</button>`);
  if(name==='plans') showPlans();
