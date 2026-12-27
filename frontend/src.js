@@ -46,7 +46,7 @@ async function openSection(tab) {
  if (tab==='subscriptions') { await showPlans(); return; }
  if (tab==='profile') {
    showModal('Профиль','<div class="loading-state">Загружаем профиль…</div>');
-   try { const me=currentUser||await api('/api/me'); currentUser=me; modalContent.innerHTML=`<div class="profile-card"><div class="profile-avatar">${esc((me.first_name||'B').slice(0,1).toUpperCase())}</div><h3>${esc([me.first_name,me.last_name].filter(Boolean).join(' '))}</h3><p class="muted">@${esc(me.username||'без username')}</p></div><div class="list-row"><b>Telegram ID</b><small>${esc(me.telegram_id)}</small></div><div class="list-row"><b>Баланс</b><small>${esc(me.balance)} ⭐</small></div><div class="list-row"><b>Уровень доступа</b><small>${me.is_admin?'Администратор':'Пользователь'}</small></div><button class="secondary-btn" data-action="guide">Инструкция и подключение</button><button class="secondary-btn" data-action="support">Связаться с поддержкой</button>`; }
+   try { const me=currentUser||await api('/api/me'); currentUser=me; modalContent.innerHTML=`<div class="profile-card"><div class="profile-avatar">${esc((me.first_name||'B').slice(0,1).toUpperCase())}</div><h3>${esc([me.first_name,me.last_name].filter(Boolean).join(' '))}</h3><p class="muted">@${esc(me.username||'без username')}</p></div><div class="list-row"><b>Telegram ID</b><small>${esc(me.telegram_id)}</small></div><div class="list-row"><b>Баланс</b><small>${esc(me.balance)} ⭐</small></div><div class="list-row"><b>Уровень доступа</b><small>${me.is_admin?'Администратор':'Пользователь'}</small></div>${me.is_admin?'<button class="primary-btn" data-action="admin">Открыть админ-панель</button>':''}<button class="secondary-btn" data-action="guide">Инструкция и подключение</button><button class="secondary-btn" data-action="support">Связаться с поддержкой</button>`; }
    catch(e){modalContent.innerHTML=`<div class="empty-state">${esc(e.message)}</div>`;} return;
  }
 }
@@ -72,8 +72,22 @@ async function buyPlan(code, button) {
   else window.open(invoice.invoice_url,'_blank','noopener');
  } catch(e){toast(e.message);} finally {button.disabled=false;button.textContent='Оплатить';}
 }
+async function openAdmin(view='overview') {
+ showModal('Админ-панель','<div class="loading-state">Загружаем данные…</div>');
+ try {
+  const overview=await api('/api/admin/overview');
+  const nav='<div class="admin-nav"><button class="secondary-btn" data-admin-view="overview">Обзор</button><button class="secondary-btn" data-admin-view="users">Пользователи</button><button class="secondary-btn" data-admin-view="payments">Платежи</button><button class="secondary-btn" data-admin-view="subscriptions">Подписки</button><button class="secondary-btn" data-admin-view="plans">Тарифы</button></div>';
+  let body='';
+  if(view==='overview') body='<div class="admin-stats">'+[['Пользователи',overview.users_total],['Новые за 7 дней',overview.users_week],['Активные подписки',overview.subscriptions_active],['Успешные платежи',overview.payments_paid],['Оборот Stars',overview.stars_revenue+' ⭐'],['Кампании',overview.campaigns_total]].map(([k,v])=>'<div class="info-card"><small>'+esc(k)+'</small><h2>'+esc(v)+'</h2></div>').join('')+'</div>';
+  if(view==='users') { const rows=await api('/api/admin/users'); body=rows.length?rows.map(u=>'<div class="list-row"><b>'+esc([u.first_name,u.last_name].filter(Boolean).join(' ')||'Пользователь')+' · '+(u.username?'@'+esc(u.username):esc(u.telegram_id))+'</b><small>ID '+esc(u.telegram_id)+' · Баланс '+esc(u.balance_stars)+' ⭐ · '+(u.is_blocked?'Заблокирован':'Активен')+'</small><button class="secondary-btn" data-admin-block="'+esc(u.telegram_id)+'" data-blocked="'+(!u.is_blocked)+'">'+(u.is_blocked?'Разблокировать':'Заблокировать')+'</button></div>').join(''):'<div class="empty-state">Пользователей пока нет.</div>'; }
+  if(view==='payments') { const rows=await api('/api/admin/payments'); body=rows.length?rows.map(p=>'<div class="list-row"><b>'+esc(p.first_name||'Пользователь')+' · '+esc(p.total_amount)+' ⭐</b><small>ID '+esc(p.telegram_id)+' · '+esc(p.status)+' · '+esc(new Date(p.created_at).toLocaleString('ru-RU'))+'</small></div>').join(''):'<div class="empty-state">Платежей пока нет.</div>'; }
+  if(view==='subscriptions') { const rows=await api('/api/admin/subscriptions'); body=rows.length?rows.map(x=>'<div class="list-row"><b>'+esc(x.plan_title||x.plan_code)+'</b><small>'+esc(x.first_name||'Пользователь')+' · ID '+esc(x.telegram_id)+' · '+esc(x.status)+' · '+(x.ends_at?esc(new Date(x.ends_at).toLocaleString('ru-RU')):'Без срока окончания')+'</small></div>').join(''):'<div class="empty-state">Подписок пока нет.</div>'; }
+  if(view==='plans') { const rows=await api('/api/admin/plans'); body=rows.map(p=>'<div class="list-row"><b>'+esc(p.title)+' · '+esc(p.price_stars)+' ⭐</b><small>'+esc(p.code)+' · '+(p.is_active?'Включён':'Отключён')+'</small><button class="secondary-btn" data-admin-plan="'+esc(p.code)+'" data-active="'+(!p.is_active)+'">'+(p.is_active?'Отключить':'Включить')+'</button></div>').join(''); }
+  modalContent.innerHTML=nav+body;
+ } catch(e) { modalContent.innerHTML='<div class="empty-state">'+esc(e.message)+'</div>'; }
+}
 function action(name) {
- if(name==='guide') showModal('Инструкция',helpContent());
+ if(name==='admin') openAdmin();\n if(name==='guide') showModal('Инструкция',helpContent());
  if(name==='support') showModal('Поддержка',`<div class="info-card"><h3>Нужна помощь?</h3><p>Опишите, что произошло, укажите раздел приложения и приложите скриншот ошибки.</p><a class="primary-btn link-btn" href="https://t.me/unowem" target="_blank" rel="noopener">Написать в поддержку ↗</a></div><div class="info-card"><b>Безопасность</b><p>Поддержка никогда не попросит у вас пароль, код Telegram или токен бота.</p></div>`);
  if(name==='topup') showModal('Пополнение и оплата',`<div class="info-card"><h3>Оплата услуг Stars</h3><ol><li>Откройте раздел «Тарифы».</li><li>Выберите нужную услугу и срок.</li><li>Нажмите «Оплатить» и подтвердите счёт в Telegram.</li><li>Дождитесь статуса успешной оплаты — тариф включится автоматически.</li></ol></div><div class="info-card"><h3>Пополнение баланса</h3><p>Отдельное пополнение внутреннего кошелька пока не включено. Сейчас Stars оплачивают выбранный тариф напрямую — не переводите средства вручную.</p></div><button class="primary-btn" data-action="plans">Перейти к тарифам</button>`);
  if(name==='plans') showPlans();
@@ -84,6 +98,9 @@ document.addEventListener('click',e=>{
  const tab=e.target.closest('[data-tab]'); if(tab){openSection(tab.dataset.tab);return;}
  const act=e.target.closest('[data-action]'); if(act){action(act.dataset.action);return;}
  const buy=e.target.closest('[data-buy]'); if(buy){buyPlan(buy.dataset.buy,buy);return;}
+ const adminView=e.target.closest('[data-admin-view]'); if(adminView){openAdmin(adminView.dataset.adminView);return;}
+ const block=e.target.closest('[data-admin-block]'); if(block){const id=block.dataset.adminBlock,blocked=block.dataset.blocked==='true';block.disabled=true;api('/api/admin/users/'+id+'/block',{method:'POST',body:JSON.stringify({blocked})}).then(()=>openAdmin('users')).catch(err=>toast(err.message));return;}
+ const plan=e.target.closest('[data-admin-plan]'); if(plan){const code=plan.dataset.adminPlan,active=plan.dataset.active==='true';plan.disabled=true;api('/api/admin/plans/'+encodeURIComponent(code)+'/status',{method:'POST',body:JSON.stringify({active})}).then(()=>openAdmin('plans')).catch(err=>toast(err.message));return;}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
 $('avatar').addEventListener('click',()=>openSection('profile'));
