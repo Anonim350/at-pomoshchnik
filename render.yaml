@@ -1,0 +1,28 @@
+envVarGroups:
+  - name: bat-helper-secrets
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_ID
+        sync: false
+      - key: APP_ENV
+        value: production
+
+services:
+  - type: web
+    name: bat-pomoshchnik
+    runtime: docker
+    region: frankfurt
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: bat-helper-secrets
+
+  - type: worker
+    name: bat-pomoshchnik-worker
+    runtime: docker
+    region: frankfurt
+    dockerCommand: python -m app.worker
+    envVars:
+      - fromGroup: bat-helper-secrets
