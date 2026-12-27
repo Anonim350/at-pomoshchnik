@@ -262,6 +262,10 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
         await handle_telegram_update(update)
     except Exception:
         log.exception("Failed to process Telegram update")
+        # Telegram retries failed webhook deliveries. Never acknowledge a payment update
+        # unless its database transaction completed successfully.
+        if update.get("pre_checkout_query") or (update.get("message") or {}).get("successful_payment"):
+            raise HTTPException(status_code=500, detail="Payment update processing failed")
     return {"ok": True}
 
 
