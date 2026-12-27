@@ -218,7 +218,7 @@ async def process_group_auto_reply(message: dict):
         settings=await conn.fetchrow("""
             SELECT enabled,mode,default_reply FROM auto_reply_settings WHERE telegram_id=$1
         """,owner_id)
-        if not settings or not settings["enabled"]:
+        if not settings or not settings["enabled"] or settings["mode"] == "scheduled":
             return
         rules=await conn.fetch("""
             SELECT trigger_text,reply_text,match_type FROM auto_reply_rules
