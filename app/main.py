@@ -330,6 +330,43 @@ class InvoiceRequest(BaseModel):
     plan_code: str
 
 
+class PromoRedeemRequest(BaseModel):
+    code: str
+
+
+@app.post("/api/promos/redeem")
+async def redeem_promo(body: PromoRedeemRequest, x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    code=body.code.strip().upper()
+    if not code or len(code)>40:
+        raise HTTPException(status_code=400,detail="Введите корректный промокод")
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            promo=await conn.fetchrow("SELECT code,bonus_stars,max_uses,uses_count,expires_at,is_active FROM promo_codes WHERE code=$1 FOR UPDATE",code)
+            if not promo or not promo["is_active"]:
+                raise HTTPException(status_code=404,detail="Промокод не найден или отключён")
+            if promo["expires_at"] and promo["expires_at"]<=__import__("datetime").datetime.now(__import__("datetime").timezone.utc):
+                raise HTTPException(status_code=400,detail="Срок действия промокода истёк")
+            if promo["max_uses"] is not None and promo["uses_count"]>=promo["max_uses"]:
+                raise HTTPException(status_code=400,detail="Лимит использований промокода исчерпан")
+            already=await conn.fetchval("SELECT 1 FROM promo_redemptions WHERE code=$1 AND telegram_id=$2",code,user["telegram_id"])
+            if already:
+                raise HTTPException(status_code=409,detail="Вы уже использовали этот промокод")
+            await conn.execute("INSERT INTO promo_redemptions(code,telegram_id) VALUES($1,$2)",code,user["telegram_id"])
+            await conn.execute("UPDATE promo_codes SET uses_count=uses_count+1 WHERE code=$1",code)
+            await conn.execute("UPDATE wallet_accounts SET balance_stars=balance_stars+$2,updated_at=NOW() WHERE telegram_id=$1",user["telegram_id"],int(promo["bonus_stars"]))
+            await conn.execute("""
+                INSERT INTO wallet_ledger (telegram_id,amount_stars,entry_type,reference,description)
+                VALUES ($1,$2,'promo_bonus',$3,$4)
+            """,user["telegram_id"],int(promo["bonus_stars"]),f"promo:{code}:{user['telegram_id']}",f"Промокод {code}")
+            await conn.execute("""
+                INSERT INTO activity_events (telegram_id,event_type,title,details)
+                VALUES ($1,'promo','Промокод активирован',jsonb_build_object('code',$2::text,'bonus_stars',$3::int))
+            """,user["telegram_id"],code,int(promo["bonus_stars"]))
+    return {"ok":True,"code":code,"bonus_stars":int(promo["bonus_stars"])}
+
+
 class CampaignCreateRequest(BaseModel):
     title: str
     message_text: str
