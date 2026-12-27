@@ -46,7 +46,7 @@ async function openSection(tab) {
  if (tab==='subscriptions') { await showPlans(); return; }
  if (tab==='profile') {
    showModal('Профиль','<div class="loading-state">Загружаем профиль…</div>');
-   try { const me=currentUser||await api('/api/me'); currentUser=me; modalContent.innerHTML=`<div class="profile-card"><div class="profile-avatar">${esc((me.first_name||'B').slice(0,1).toUpperCase())}</div><h3>${esc([me.first_name,me.last_name].filter(Boolean).join(' '))}</h3><p class="muted">@${esc(me.username||'без username')}</p></div><div class="list-row"><b>Telegram ID</b><small>${esc(me.telegram_id)}</small></div><div class="list-row"><b>Баланс</b><small>${esc(me.balance)} ⭐</small></div><div class="list-row"><b>Уровень доступа</b><small>${me.is_admin?'Администратор':'Пользователь'}</small></div>${me.is_admin?'<button class="primary-btn" data-action="admin">Открыть админ-панель</button>':''}<button class="secondary-btn" data-action="guide">Инструкция и подключение</button><button class="secondary-btn" data-action="support">Связаться с поддержкой</button>`; }
+   try { const me=currentUser||await api('/api/me'); currentUser=me; modalContent.innerHTML=`<div class="profile-card"><div class="profile-avatar">${esc((me.first_name||'B').slice(0,1).toUpperCase())}</div><h3>${esc([me.first_name,me.last_name].filter(Boolean).join(' '))}</h3><p class="muted">@${esc(me.username||'без username')}</p></div><div class="list-row"><b>Telegram ID</b><small>${esc(me.telegram_id)}</small></div><div class="list-row"><b>Баланс</b><small>${esc(me.balance)} ⭐</small></div><div class="list-row"><b>Уровень доступа</b><small>${me.is_admin?'Администратор':'Пользователь'}</small></div>${me.is_admin?'<button class="primary-btn" data-action="admin">Открыть админ-панель</button>':''}<button class="secondary-btn" data-action="promo">Ввести промокод</button><button class="secondary-btn" data-action="guide">Инструкция и подключение</button><button class="secondary-btn" data-action="support">Связаться с поддержкой</button>`; }
    catch(e){modalContent.innerHTML=`<div class="empty-state">${esc(e.message)}</div>`;} return;
  }
 }
@@ -109,6 +109,7 @@ function action(name) {
  if(name==='autoReply') openAutoReply();
  if(name==='guide') showModal('Инструкция',helpContent());
  if(name==='support') showModal('Поддержка',`<div class="info-card"><h3>Нужна помощь?</h3><p>Опишите, что произошло, укажите раздел приложения и приложите скриншот ошибки.</p><a class="primary-btn link-btn" href="https://t.me/unowem" target="_blank" rel="noopener">Написать в поддержку ↗</a></div><div class="info-card"><b>Безопасность</b><p>Поддержка никогда не попросит у вас пароль, код Telegram или токен бота.</p></div>`);
+ if(name==='promo') showModal('Промокод','<div class="info-card"><p>Введите промокод. Если он активен, бонус Stars будет зачислен на внутренний баланс.</p><form id="promo-form"><label>Промокод</label><input name="code" maxlength="40" required autocomplete="off" placeholder="Например, BATSTART"><button class="primary-btn" type="submit">Активировать</button></form></div>');
  if(name==='topup') showModal('Пополнение и оплата',`<div class="info-card"><h3>Оплата услуг Stars</h3><ol><li>Откройте раздел «Тарифы».</li><li>Выберите нужную услугу и срок.</li><li>Нажмите «Оплатить» и подтвердите счёт в Telegram.</li><li>Дождитесь статуса успешной оплаты — тариф включится автоматически.</li></ol></div><div class="info-card"><h3>Пополнение баланса</h3><p>Отдельное пополнение внутреннего кошелька пока не включено. Сейчас Stars оплачивают выбранный тариф напрямую — не переводите средства вручную.</p></div><button class="primary-btn" data-action="plans">Перейти к тарифам</button>`);
  if(name==='plans') showPlans();
  if(name==='profile') openSection('profile');
@@ -127,6 +128,13 @@ document.addEventListener('click',e=>{
  if(del){del.disabled=true;api('/api/auto-reply/rules/'+del.dataset.autoDelete,{method:'DELETE'}).then(()=>openAutoReply()).catch(err=>toast(err.message));}
 });
 document.addEventListener('submit',async e=>{
+ if(e.target?.id==='promo-form') {
+  e.preventDefault(); const form=e.target,button=form.querySelector('button[type="submit"]');
+  button.disabled=true;button.textContent='Проверяем…';
+  try{const result=await api('/api/promos/redeem',{method:'POST',body:JSON.stringify({code:form.elements.code.value})});toast('Зачислено '+result.bonus_stars+' ⭐');openSection('profile');}
+  catch(err){toast(err.message);button.disabled=false;button.textContent='Активировать';}
+  return;
+ }
  if(e.target?.id==='auto-settings-form') {
   e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]');
   const data={enabled:form.elements.enabled.checked,mode:form.elements.mode.value,default_reply:'',timezone:'Europe/Berlin'};
