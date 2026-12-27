@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090a0d" />
+  <title>Bat-Помощник</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar"><div class="brand"><span class="brand-mark">B</span><div><b>Bat-Помощник</b><small>Ваш цифровой помощник</small></div></div><div class="avatar" id="avatar">B</div></header>
+    <main>
+      <section class="welcome"><span class="eyebrow">ЛИЧНЫЙ КАБИНЕТ</span><h1>Всё важное<br><em>в одном месте.</em></h1><p id="hello">Подключаем Telegram-профиль…</p></section>
+      <section class="balance glass"><div><span class="muted">Баланс</span><strong><span id="balance">—</span> <small>⭐</small></strong></div><span class="pill">Bat Wallet</span></section>
+      <section class="section-head"><div><span class="eyebrow">ВОЗМОЖНОСТИ</span><h2>Центр управления</h2></div></section>
+      <section class="tiles">
+        <button class="tile glass" data-tab="services"><span class="tile-icon">✦</span><b>Сервисы</b><small>Инструменты и настройки</small></button>
+        <button class="tile glass" data-tab="activity"><span class="tile-icon">◷</span><b>Активность</b><small>История действий</small></button>
+        <button class="tile glass" data-tab="subscriptions"><span class="tile-icon">◇</span><b>Подписки</b><small>Ваши возможности</small></button>
+        <button class="tile glass" data-tab="profile"><span class="tile-icon">◎</span><b>Профиль</b><small>Личные данные</small></button>
+      </section>
+      <section id="panel" class="panel glass"><div class="panel-head"><div><span class="eyebrow">ОБЗОР</span><h2>Добро пожаловать</h2></div><span class="status-dot"></span></div><p class="muted">Выберите раздел, чтобы открыть инструменты Bat-Помощника.</p></section>
+    </main>
+    <nav class="bottom-nav"><button class="active" data-tab="home">⌂<small>Главная</small></button><button data-tab="services">✦<small>Сервисы</small></button><button data-tab="activity">◷<small>Активность</small></button><button data-tab="subscriptions">◇<small>Подписки</small></button><button data-tab="profile">◎<small>Профиль</small></button></nav>
+    <div id="toast" role="status"></div>
+  </div>
+  <script type="module" src="/src.js"></script>
+</body>
+</html>
