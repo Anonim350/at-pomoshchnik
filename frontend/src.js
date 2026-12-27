@@ -37,7 +37,7 @@ function helpContent() {
 async function openSection(tab) {
  setActive(tab);
  if (tab==='home') { showModal('Главная', '<div class="info-card"><h3>Добро пожаловать</h3><p>Выберите нужный инструмент в центре управления. Каждый раздел открывается отдельным окном.</p><button class="primary-btn" data-action="plans">Посмотреть тарифы</button></div>'); return; }
- if (tab==='services') { showModal('Сервисы', '<div class="service-card"><div class="service-symbol">✦</div><h3>Рекламные кампании</h3><p>Подготовка публикаций и планирование размещения в чатах и каналах, где у бота есть разрешение администратора.</p><span class="tag">Подключение — следующий этап</span></div><div class="service-card"><div class="service-symbol">↩</div><h3>Автоответы</h3><p>Сценарии ответов и режимы доступности. Автоматизация личного аккаунта без официального доступа не поддерживается.</p><span class="tag">Подключение — следующий этап</span></div><div class="info-card"><b>Важно</b><p>Фактическая отправка сообщений и правила автоответов пока не включены на сервере. Здесь не показывается фиктивный статус работы.</p></div>'); return; }
+ if (tab==='services') { showModal('Сервисы', '<div class="service-card"><div class="service-symbol">✦</div><h3>Рекламные кампании</h3><p>Создавайте черновики объявлений и подключайте чаты, где бот получил права администратора.</p><button class="primary-btn" data-action="campaigns">Открыть кампании</button></div><div class="service-card"><div class="service-symbol">↩</div><h3>Автоответы</h3><p>Настройки автоответов для сообщений, которые получает сам бот. Автоответы от имени личного аккаунта Telegram не поддерживаются Bot API.</p><span class="tag">Следующий этап</span></div><div class="info-card"><b>Честный статус</b><p>Черновики и подключение целей доступны. Автоматическая отправка по расписанию ещё не включена: для неё нужен отдельный надёжный worker.</p></div>'); return; }
  if (tab==='activity') {
    showModal('Активность','<div class="loading-state">Загружаем историю…</div>');
    try { const items=await api('/api/activity'); modalContent.innerHTML=items.length?items.map(x=>`<div class="list-row"><b>${esc(x.title||x.event_type)}</b><small>${esc(x.event_type)} · ${esc(new Date(x.created_at).toLocaleString('ru-RU'))}</small></div>`).join(''):'<div class="empty-state">Пока нет событий. Здесь появятся платежи и действия в сервисах.</div>'; }
@@ -72,6 +72,15 @@ async function buyPlan(code, button) {
   else window.open(invoice.invoice_url,'_blank','noopener');
  } catch(e){toast(e.message);} finally {button.disabled=false;button.textContent='Оплатить';}
 }
+async function openCampaigns() {
+ showModal('Рекламные кампании','<div class="loading-state">Загружаем кампании и чаты…</div>');
+ try {
+  const [campaigns,targets]=await Promise.all([api('/api/campaigns'),api('/api/campaign-targets')]);
+  const targetHtml=targets.length?targets.map(t=>'<div class="list-row"><b>'+esc(t.chat_title)+'</b><small>'+esc(t.chat_type)+' · '+(t.is_enabled&&t.posting_permission_verified?'Подключён и проверен':'Нет прав или отключён')+'</small></div>').join(''):'<div class="empty-state">Пока нет подключённых чатов. Добавьте бота в группу или канал и выдайте ему права администратора — цель появится здесь автоматически.</div>';
+  const campaignHtml=campaigns.length?campaigns.map(c=>'<div class="list-row"><b>'+esc(c.title)+'</b><small>'+esc(c.status)+' · '+esc(new Date(c.created_at).toLocaleString('ru-RU'))+'</small><p>'+esc(c.message_text)+'</p></div>').join(''):'<div class="empty-state">Черновиков пока нет.</div>';
+  modalContent.innerHTML='<div class="info-card"><h3>Подключённые чаты</h3>'+targetHtml+'</div><div class="info-card"><h3>Новый черновик</h3><form id="campaign-create-form"><label>Название</label><input name="title" maxlength="120" required placeholder="Например, Новогоднее объявление"><label>Текст публикации</label><textarea name="message_text" maxlength="4000" rows="4" required placeholder="Текст сообщения…"></textarea><label>Подпись кнопки (необязательно)</label><input name="button_label" maxlength="64" placeholder="Подробнее"><label>Ссылка кнопки (необязательно)</label><input name="button_url" type="url" placeholder="https://example.com"><button class="primary-btn" type="submit">Сохранить черновик</button></form></div><div class="info-card"><h3>Мои кампании</h3>'+campaignHtml+'</div><p class="muted legal-note">Публикации пока сохраняются как черновики. Автоматическая рассылка не запускается.</p>';
+ } catch(e) { modalContent.innerHTML='<div class="empty-state">'+esc(e.message)+'</div>'; }
+}
 async function openAdmin(view='overview') {
  showModal('Админ-панель','<div class="loading-state">Загружаем данные…</div>');
  try {
@@ -88,6 +97,7 @@ async function openAdmin(view='overview') {
 }
 function action(name) {
  if(name==='admin') openAdmin();
+ if(name==='campaigns') openCampaigns();
  if(name==='guide') showModal('Инструкция',helpContent());
  if(name==='support') showModal('Поддержка',`<div class="info-card"><h3>Нужна помощь?</h3><p>Опишите, что произошло, укажите раздел приложения и приложите скриншот ошибки.</p><a class="primary-btn link-btn" href="https://t.me/unowem" target="_blank" rel="noopener">Написать в поддержку ↗</a></div><div class="info-card"><b>Безопасность</b><p>Поддержка никогда не попросит у вас пароль, код Telegram или токен бота.</p></div>`);
  if(name==='topup') showModal('Пополнение и оплата',`<div class="info-card"><h3>Оплата услуг Stars</h3><ol><li>Откройте раздел «Тарифы».</li><li>Выберите нужную услугу и срок.</li><li>Нажмите «Оплатить» и подтвердите счёт в Telegram.</li><li>Дождитесь статуса успешной оплаты — тариф включится автоматически.</li></ol></div><div class="info-card"><h3>Пополнение баланса</h3><p>Отдельное пополнение внутреннего кошелька пока не включено. Сейчас Stars оплачивают выбранный тариф напрямую — не переводите средства вручную.</p></div><button class="primary-btn" data-action="plans">Перейти к тарифам</button>`);
@@ -102,6 +112,15 @@ document.addEventListener('click',e=>{
  const adminView=e.target.closest('[data-admin-view]'); if(adminView){openAdmin(adminView.dataset.adminView);return;}
  const block=e.target.closest('[data-admin-block]'); if(block){const id=block.dataset.adminBlock,blocked=block.dataset.blocked==='true';block.disabled=true;api('/api/admin/users/'+id+'/block',{method:'POST',body:JSON.stringify({blocked})}).then(()=>openAdmin('users')).catch(err=>toast(err.message));return;}
  const plan=e.target.closest('[data-admin-plan]'); if(plan){const code=plan.dataset.adminPlan,active=plan.dataset.active==='true';plan.disabled=true;api('/api/admin/plans/'+encodeURIComponent(code)+'/status',{method:'POST',body:JSON.stringify({active})}).then(()=>openAdmin('plans')).catch(err=>toast(err.message));return;}
+});
+document.addEventListener('submit',async e=>{
+ if(e.target?.id!=='campaign-create-form') return;
+ e.preventDefault();
+ const form=e.target, button=form.querySelector('button[type="submit"]');
+ const data=Object.fromEntries(new FormData(form).entries());
+ button.disabled=true; button.textContent='Сохраняем…';
+ try { await api('/api/campaigns',{method:'POST',body:JSON.stringify(data)}); toast('Черновик сохранён'); openCampaigns(); }
+ catch(err) { toast(err.message); button.disabled=false; button.textContent='Сохранить черновик'; }
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
 $('avatar').addEventListener('click',()=>openSection('profile'));
