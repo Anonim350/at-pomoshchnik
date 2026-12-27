@@ -11,7 +11,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import ADMIN_ID, BOT_TOKEN, DATABASE_URL, PUBLIC_BASE_URL
+from app.config import ADMIN_ID, BOT_TOKEN, DATABASE_URL, PUBLIC_BASE_URL, TELEGRAM_WEBHOOK_ENABLED
 from app.telegram_auth import validate_init_data
 
 logging.basicConfig(level=logging.INFO)
@@ -38,6 +38,9 @@ async def telegram_api(method: str, payload: dict):
 
 
 async def configure_telegram():
+    if not TELEGRAM_WEBHOOK_ENABLED:
+        log.info("Telegram webhook setup is disabled until TELEGRAM_WEBHOOK_ENABLED=true")
+        return
     if not BOT_TOKEN:
         log.warning("BOT_TOKEN is not configured; Telegram bot integration is disabled")
         return
@@ -168,7 +171,7 @@ async def health():
     return {
         "status": "ok",
         "database": "connected" if db_ok else "not_configured_or_unavailable",
-        "telegram": "configured" if BOT_TOKEN and WEBAPP_URL else "not_configured",
+        "telegram": "configured" if TELEGRAM_WEBHOOK_ENABLED and BOT_TOKEN and WEBAPP_URL else "disabled_or_not_configured",
     }
 
 
