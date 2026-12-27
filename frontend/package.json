@@ -1,0 +1,9 @@
+{
+  "name": "bat-pomoshchnik-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "dependencies": { "vite": "6.3.5" },
+  "devDependencies": {}
+}
