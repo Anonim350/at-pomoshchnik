@@ -226,7 +226,7 @@ async def ensure_user(user: dict):
             VALUES ($1, 0, NOW()) ON CONFLICT (telegram_id) DO NOTHING
         """, int(user["id"]))
         row = await conn.fetchrow("""
-            SELECT telegram_id, first_name, last_name, username, photo_url, language_code
+            SELECT telegram_id, first_name, last_name, username, photo_url, language_code, is_blocked
             FROM app_users WHERE telegram_id=$1
         """, int(user["id"]))
         if row["is_blocked"]:
