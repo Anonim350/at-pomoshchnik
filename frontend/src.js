@@ -37,7 +37,7 @@ function helpContent() {
 async function openSection(tab) {
  setActive(tab);
  if (tab==='home') { showModal('Главная', '<div class="info-card"><h3>Добро пожаловать</h3><p>Выберите нужный инструмент в центре управления. Каждый раздел открывается отдельным окном.</p><button class="primary-btn" data-action="plans">Посмотреть тарифы</button></div>'); return; }
- if (tab==='services') { showModal('Сервисы', '<div class="service-card"><div class="service-symbol">✦</div><h3>Рекламные кампании</h3><p>Создавайте черновики объявлений и подключайте чаты, где бот получил права администратора.</p><button class="primary-btn" data-action="campaigns">Открыть кампании</button></div><div class="service-card"><div class="service-symbol">↩</div><h3>Автоответы</h3><p>Настройки автоответов для сообщений, которые получает сам бот. Автоответы от имени личного аккаунта Telegram не поддерживаются Bot API.</p><span class="tag">Следующий этап</span></div><div class="info-card"><b>Честный статус</b><p>Черновики и подключение целей доступны. Автоматическая отправка по расписанию ещё не включена: для неё нужен отдельный надёжный worker.</p></div>'); return; }
+ if (tab==='services') { showModal('Сервисы', '<div class="service-card"><div class="service-symbol">✦</div><h3>Рекламные кампании</h3><p>Создавайте черновики объявлений и подключайте чаты, где бот получил права администратора.</p><button class="primary-btn" data-action="campaigns">Открыть кампании</button></div><div class="service-card"><div class="service-symbol">↩</div><h3>Автоответы</h3><p>Настройки автоответов для сообщений, которые получает сам бот. Автоответы от имени личного аккаунта Telegram не поддерживаются Bot API.</p><button class="primary-btn" data-action="autoReply">Настроить автоответы</button></div><div class="info-card"><b>Честный статус</b><p>Черновики и подключение целей доступны. Автоматическая отправка по расписанию ещё не включена: для неё нужен отдельный надёжный worker.</p></div>'); return; }
  if (tab==='activity') {
    showModal('Активность','<div class="loading-state">Загружаем историю…</div>');
    try { const items=await api('/api/activity'); modalContent.innerHTML=items.length?items.map(x=>`<div class="list-row"><b>${esc(x.title||x.event_type)}</b><small>${esc(x.event_type)} · ${esc(new Date(x.created_at).toLocaleString('ru-RU'))}</small></div>`).join(''):'<div class="empty-state">Пока нет событий. Здесь появятся платежи и действия в сервисах.</div>'; }
@@ -72,6 +72,14 @@ async function buyPlan(code, button) {
   else window.open(invoice.invoice_url,'_blank','noopener');
  } catch(e){toast(e.message);} finally {button.disabled=false;button.textContent='Оплатить';}
 }
+async function openAutoReply() {
+ showModal('Автоответы','<div class="loading-state">Загружаем настройки…</div>');
+ try {
+  const [settings,rules]=await Promise.all([api('/api/auto-reply/settings'),api('/api/auto-reply/rules')]);
+  const ruleHtml=rules.length?rules.map(r=>'<div class="list-row"><b>'+esc(r.trigger_text)+'</b><small>'+esc(r.match_type)+' → '+esc(r.reply_text)+'</small><button class="secondary-btn" data-auto-delete="'+esc(r.id)+'">Удалить правило</button></div>').join(''):'<div class="empty-state">Правил пока нет.</div>';
+  modalContent.innerHTML='<div class="info-card"><h3>Режим работы</h3><form id="auto-settings-form"><label class="check-row"><input type="checkbox" name="enabled" '+(settings.enabled?'checked':'')+'> Включить автоответы</label><label>Режим</label><select name="mode"><option value="offline" '+(settings.mode==='offline'?'selected':'')+'>Не в сети</option><option value="busy" '+(settings.mode==='busy'?'selected':'')+'>Занят</option><option value="scheduled" '+(settings.mode==='scheduled'?'selected':'')+'>По расписанию (пока без расписания)</option></select><button class="primary-btn" type="submit">Сохранить настройки</button></form></div><div class="info-card"><h3>Новое правило</h3><form id="auto-rule-form"><label>Если сообщение содержит</label><input name="trigger_text" maxlength="300" required placeholder="Например: цена"><label>Ответ бота</label><textarea name="reply_text" rows="3" maxlength="1000" required placeholder="Например: Напишите администратору…"></textarea><label>Тип совпадения</label><select name="match_type"><option value="contains">Содержит фразу</option><option value="exact">Полное совпадение</option><option value="starts_with">Начинается с</option></select><button class="primary-btn" type="submit">Добавить правило</button></form></div><div class="info-card"><h3>Мои правила</h3>'+ruleHtml+'</div><p class="muted legal-note">Автоответы отправляются ботом только в подключённых группах, где у него подтверждены права администратора. От имени личного аккаунта Telegram бот отвечать не может.</p>';
+ } catch(e) { modalContent.innerHTML='<div class="empty-state">'+esc(e.message)+'</div>'; }
+}
 async function openCampaigns() {
  showModal('Рекламные кампании','<div class="loading-state">Загружаем кампании и чаты…</div>');
  try {
@@ -98,6 +106,7 @@ async function openAdmin(view='overview') {
 function action(name) {
  if(name==='admin') openAdmin();
  if(name==='campaigns') openCampaigns();
+ if(name==='autoReply') openAutoReply();
  if(name==='guide') showModal('Инструкция',helpContent());
  if(name==='support') showModal('Поддержка',`<div class="info-card"><h3>Нужна помощь?</h3><p>Опишите, что произошло, укажите раздел приложения и приложите скриншот ошибки.</p><a class="primary-btn link-btn" href="https://t.me/unowem" target="_blank" rel="noopener">Написать в поддержку ↗</a></div><div class="info-card"><b>Безопасность</b><p>Поддержка никогда не попросит у вас пароль, код Telegram или токен бота.</p></div>`);
  if(name==='topup') showModal('Пополнение и оплата',`<div class="info-card"><h3>Оплата услуг Stars</h3><ol><li>Откройте раздел «Тарифы».</li><li>Выберите нужную услугу и срок.</li><li>Нажмите «Оплатить» и подтвердите счёт в Telegram.</li><li>Дождитесь статуса успешной оплаты — тариф включится автоматически.</li></ol></div><div class="info-card"><h3>Пополнение баланса</h3><p>Отдельное пополнение внутреннего кошелька пока не включено. Сейчас Stars оплачивают выбранный тариф напрямую — не переводите средства вручную.</p></div><button class="primary-btn" data-action="plans">Перейти к тарифам</button>`);
@@ -113,7 +122,27 @@ document.addEventListener('click',e=>{
  const block=e.target.closest('[data-admin-block]'); if(block){const id=block.dataset.adminBlock,blocked=block.dataset.blocked==='true';block.disabled=true;api('/api/admin/users/'+id+'/block',{method:'POST',body:JSON.stringify({blocked})}).then(()=>openAdmin('users')).catch(err=>toast(err.message));return;}
  const plan=e.target.closest('[data-admin-plan]'); if(plan){const code=plan.dataset.adminPlan,active=plan.dataset.active==='true';plan.disabled=true;api('/api/admin/plans/'+encodeURIComponent(code)+'/status',{method:'POST',body:JSON.stringify({active})}).then(()=>openAdmin('plans')).catch(err=>toast(err.message));return;}
 });
+document.addEventListener('click',e=>{
+ const del=e.target.closest('[data-auto-delete]');
+ if(del){del.disabled=true;api('/api/auto-reply/rules/'+del.dataset.autoDelete,{method:'DELETE'}).then(()=>openAutoReply()).catch(err=>toast(err.message));}
+});
 document.addEventListener('submit',async e=>{
+ if(e.target?.id==='auto-settings-form') {
+  e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]');
+  const data={enabled:form.elements.enabled.checked,mode:form.elements.mode.value,default_reply:'',timezone:'Europe/Berlin'};
+  button.disabled=true;button.textContent='Сохраняем…';
+  try{await api('/api/auto-reply/settings',{method:'PUT',body:JSON.stringify(data)});toast('Настройки сохранены');openAutoReply();}
+  catch(err){toast(err.message);button.disabled=false;button.textContent='Сохранить настройки';}
+  return;
+ }
+ if(e.target?.id==='auto-rule-form') {
+  e.preventDefault(); const form=e.target,button=form.querySelector('button[type="submit"]');
+  const data=Object.fromEntries(new FormData(form).entries());
+  button.disabled=true;button.textContent='Добавляем…';
+  try{await api('/api/auto-reply/rules',{method:'POST',body:JSON.stringify(data)});toast('Правило добавлено');openAutoReply();}
+  catch(err){toast(err.message);button.disabled=false;button.textContent='Добавить правило';}
+  return;
+ }
  if(e.target?.id!=='campaign-create-form') return;
  e.preventDefault();
  const form=e.target, button=form.querySelector('button[type="submit"]');
