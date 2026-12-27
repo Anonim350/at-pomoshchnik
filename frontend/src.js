@@ -1,61 +1,94 @@
 import './style.css';
 
 const tg = window.Telegram?.WebApp;
-tg?.ready();
-tg?.expand();
+tg?.ready(); tg?.expand(); tg?.setHeaderColor?.('#090a0d'); tg?.setBackgroundColor?.('#090a0d');
 const initData = tg?.initData || '';
-const headers = { 'X-Telegram-Init-Data': initData };
-const $ = (id) => document.getElementById(id);
-const panel = $('panel');
+const headers = { 'X-Telegram-Init-Data': initData, 'Content-Type': 'application/json' };
+const $ = id => document.getElementById(id);
+const modal = $('modal'), modalTitle = $('modal-title'), modalContent = $('modal-content');
+let currentUser = null, plansCache = [];
 
 function toast(message) {
   const el = $('toast'); el.textContent = message; el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 2600);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove('show'), 3000);
 }
-async function api(path) {
-  const res = await fetch(path, { headers });
+function esc(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function api(path, options={}) {
+  const res = await fetch(path, { ...options, headers: { ...headers, ...(options.headers || {}) } });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || 'Ошибка запроса');
+  if (!res.ok) throw new Error(data.detail || 'Не удалось выполнить запрос');
   return data;
 }
-function renderPanel(title, subtitle, body = '') {
-  panel.innerHTML = `<div class="panel-head"><div><span class="eyebrow">BAT-ПОМОЩНИК</span><h2>${escapeHtml(title)}</h2></div><span class="status-dot"></span></div><p class="muted">${escapeHtml(subtitle)}</p>${body}`;
+function showModal(title, html) {
+  modalTitle.textContent = title; modalContent.innerHTML = html;
+  modal.classList.add('open'); modal.setAttribute('aria-hidden','false'); document.body.classList.add('modal-open');
+  modalContent.scrollTop = 0;
 }
-async function openTab(tab) {
-  document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
-  if (tab === 'home') return renderPanel('Добро пожаловать', 'Выберите раздел, чтобы открыть инструменты Bat-Помощника.');
-  if (tab === 'services') return renderPanel('Сервисы', 'Управление подключёнными инструментами.', '<div class="empty-state">Сервисы будут доступны после настройки интеграций.</div>');
-  if (tab === 'activity') {
-    try {
-      const items = await api('/api/activity');
-      const body = items.length ? items.map(x => `<div class="activity-row"><b>${escapeHtml(x.title || x.event_type)}</b><small>${escapeHtml(x.event_type)} · ${escapeHtml(JSON.stringify(x.details || {}))}</small></div>`).join('') : '<div class="empty-state">Пока нет событий.</div>';
-      renderPanel('Активность', 'Последние действия аккаунта.', body);
-    } catch (e) { renderPanel('Активность', e.message); }
-  }
-  if (tab === 'subscriptions') {
-    try {
-      const plans = await api('/api/plans');
-      const body = plans.map(p => `<div class="activity-row"><b>${escapeHtml(p.title)}</b><small>${escapeHtml(p.service)} · ${p.price_stars} ⭐</small></div>`).join('') || '<div class="empty-state">Тарифы пока не добавлены.</div>';
-      renderPanel('Подписки', 'Доступные тарифные планы.', body);
-    } catch (e) { renderPanel('Подписки', e.message); }
-  }
-  if (tab === 'profile') {
-    try {
-      const me = await api('/api/me');
-      renderPanel('Профиль', 'Профиль подтверждён через Telegram.', `<div class="activity-row"><b>${escapeHtml([me.first_name, me.last_name].filter(Boolean).join(' '))}</b><small>@${escapeHtml(me.username || 'без username')}</small></div><div class="activity-row"><b>Telegram ID</b><small>${me.telegram_id}</small></div><div class="activity-row"><b>Статус</b><small>${me.is_admin ? 'Администратор' : 'Пользователь'}</small></div>`);
-    } catch (e) { renderPanel('Профиль', e.message); }
-  }
+function closeModal() { modal.classList.remove('open'); modal.setAttribute('aria-hidden','true'); document.body.classList.remove('modal-open'); }
+function setActive(tab) { document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab)); }
+
+function helpContent() {
+ return `<div class="info-card"><h3>🚀 Как запустить приложение</h3><p>Откройте Telegram-бота Bat-Помощник и нажмите <b>/start</b>, затем «Открыть приложение». Вход выполнится автоматически через Telegram.</p></div>
+ <div class="info-card"><h3>🔗 Как подключить сервис</h3><p>Перейдите в «Сервисы», выберите доступный инструмент и следуйте подсказкам. Бот должен быть добавлен в нужный чат или канал, а необходимые права — выданы его администрацией.</p></div>
+ <div class="info-card"><h3>⭐ Как оплатить тариф</h3><p>Откройте «Тарифы», выберите услугу и срок, нажмите «Оплатить ⭐». Telegram покажет официальный счёт в Stars. После подтверждения платежа приложение получит уведомление и активирует тариф.</p><p class="muted">Не отправляйте Stars переводом на личные аккаунты. Оплата проводится только через официальный счёт Telegram.</p></div>
+ <div class="info-card"><h3>🛟 Если что-то не работает</h3><p>Сделайте скриншот ошибки и напишите в поддержку. Никому не сообщайте код входа, пароль или токен бота.</p><button class="primary-btn" data-action="support">Открыть поддержку</button></div>
+ <div class="info-card"><h3>📡 Статус подключения</h3><p>Если экран сообщает, что Telegram-сессия не подтверждена, закройте Mini App и заново откройте его кнопкой в боте. Обычная ссылка в браузере не заменяет запуск из Telegram.</p></div>`;
 }
-function escapeHtml(value) {
-  return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function openSection(tab) {
+ setActive(tab);
+ if (tab==='home') { showModal('Главная', '<div class="info-card"><h3>Добро пожаловать</h3><p>Выберите нужный инструмент в центре управления. Каждый раздел открывается отдельным окном.</p><button class="primary-btn" data-action="plans">Посмотреть тарифы</button></div>'); return; }
+ if (tab==='services') { showModal('Сервисы', '<div class="service-card"><div class="service-symbol">✦</div><h3>Рекламные кампании</h3><p>Подготовка публикаций и планирование размещения в чатах и каналах, где у бота есть разрешение администратора.</p><span class="tag">Подключение — следующий этап</span></div><div class="service-card"><div class="service-symbol">↩</div><h3>Автоответы</h3><p>Сценарии ответов и режимы доступности. Автоматизация личного аккаунта без официального доступа не поддерживается.</p><span class="tag">Подключение — следующий этап</span></div><div class="info-card"><b>Важно</b><p>Фактическая отправка сообщений и правила автоответов пока не включены на сервере. Здесь не показывается фиктивный статус работы.</p></div>'); return; }
+ if (tab==='activity') {
+   showModal('Активность','<div class="loading-state">Загружаем историю…</div>');
+   try { const items=await api('/api/activity'); modalContent.innerHTML=items.length?items.map(x=>`<div class="list-row"><b>${esc(x.title||x.event_type)}</b><small>${esc(x.event_type)} · ${esc(new Date(x.created_at).toLocaleString('ru-RU'))}</small></div>`).join(''):'<div class="empty-state">Пока нет событий. Здесь появятся платежи и действия в сервисах.</div>'; }
+   catch(e){modalContent.innerHTML=`<div class="empty-state">${esc(e.message)}</div>`;} return;
+ }
+ if (tab==='subscriptions') { await showPlans(); return; }
+ if (tab==='profile') {
+   showModal('Профиль','<div class="loading-state">Загружаем профиль…</div>');
+   try { const me=currentUser||await api('/api/me'); currentUser=me; modalContent.innerHTML=`<div class="profile-card"><div class="profile-avatar">${esc((me.first_name||'B').slice(0,1).toUpperCase())}</div><h3>${esc([me.first_name,me.last_name].filter(Boolean).join(' '))}</h3><p class="muted">@${esc(me.username||'без username')}</p></div><div class="list-row"><b>Telegram ID</b><small>${esc(me.telegram_id)}</small></div><div class="list-row"><b>Баланс</b><small>${esc(me.balance)} ⭐</small></div><div class="list-row"><b>Уровень доступа</b><small>${me.is_admin?'Администратор':'Пользователь'}</small></div><button class="secondary-btn" data-action="guide">Инструкция и подключение</button><button class="secondary-btn" data-action="support">Связаться с поддержкой</button>`; }
+   catch(e){modalContent.innerHTML=`<div class="empty-state">${esc(e.message)}</div>`;} return;
+ }
 }
-document.querySelectorAll('[data-tab]').forEach(btn => btn.addEventListener('click', () => openTab(btn.dataset.tab)));
-(async () => {
-  if (!initData) { $('hello').textContent = 'Откройте приложение через Telegram-бота, чтобы войти.'; $('balance').textContent = '—'; return; }
-  try {
-    const me = await api('/api/me');
-    $('hello').textContent = `Здравствуйте, ${me.first_name || 'пользователь'}.`;
-    $('balance').textContent = me.balance ?? '0';
-    $('avatar').textContent = (me.first_name || 'B').slice(0,1).toUpperCase();
-  } catch (e) { $('hello').textContent = 'Не удалось подтвердить Telegram-сессию. Проверьте настройки бота.'; toast(e.message); }
+async function showPlans() {
+ showModal('Тарифы и оплата','<div class="loading-state">Получаем тарифы…</div>');
+ try {
+  plansCache=await api('/api/plans');
+  const groups=[['campaign','Рекламные кампании'],['auto_reply','Автоответы']];
+  modalContent.innerHTML=groups.map(([key,title])=>{
+   const rows=plansCache.filter(p=>p.service===key);
+   if(!rows.length) return '';
+   return `<div class="plan-group"><h3>${title}</h3>${rows.map(p=>`<article class="plan-card"><div><b>${esc(p.title)}</b><small>${p.duration_hours?esc(p.duration_hours)+' часов':esc(p.duration_days)+' дней'}</small></div><div class="plan-buy"><strong>${esc(p.price_stars)} ⭐</strong><button class="buy-btn" data-buy="${esc(p.code)}">Оплатить</button></div></article>`).join('')}</div>`;
+  }).join('')+'<p class="muted legal-note">Платёж проходит через Telegram Stars (XTR). Не закрывайте окно оплаты до завершения операции. Тариф активируется только после подтверждения Telegram.</p>';
+ } catch(e){modalContent.innerHTML=`<div class="empty-state">${esc(e.message)}</div>`;}
+}
+async function buyPlan(code, button) {
+ if(!initData){toast('Откройте приложение через Telegram');return;}
+ button.disabled=true; button.textContent='Создаём счёт…';
+ try {
+  const invoice=await api('/api/payments/invoice',{method:'POST',body:JSON.stringify({plan_code:code})});
+  if(!invoice.invoice_url) throw new Error('Telegram не вернул ссылку на оплату');
+  if(tg?.openInvoice) tg.openInvoice(invoice.invoice_url, status=>{ if(status==='paid'){toast('Оплата подтверждена. Обновите профиль через несколько секунд.');openSection('subscriptions');} else if(status==='failed') toast('Платёж не прошёл. Попробуйте ещё раз.'); else if(status==='cancelled') toast('Оплата отменена.'); });
+  else window.open(invoice.invoice_url,'_blank','noopener');
+ } catch(e){toast(e.message);} finally {button.disabled=false;button.textContent='Оплатить';}
+}
+function action(name) {
+ if(name==='guide') showModal('Инструкция',helpContent());
+ if(name==='support') showModal('Поддержка',`<div class="info-card"><h3>Нужна помощь?</h3><p>Опишите, что произошло, укажите раздел приложения и приложите скриншот ошибки.</p><a class="primary-btn link-btn" href="https://t.me/unowem" target="_blank" rel="noopener">Написать в поддержку ↗</a></div><div class="info-card"><b>Безопасность</b><p>Поддержка никогда не попросит у вас пароль, код Telegram или токен бота.</p></div>`);
+ if(name==='topup') showModal('Пополнение и оплата',`<div class="info-card"><h3>Оплата услуг Stars</h3><ol><li>Откройте раздел «Тарифы».</li><li>Выберите нужную услугу и срок.</li><li>Нажмите «Оплатить» и подтвердите счёт в Telegram.</li><li>Дождитесь статуса успешной оплаты — тариф включится автоматически.</li></ol></div><div class="info-card"><h3>Пополнение баланса</h3><p>Отдельное пополнение внутреннего кошелька пока не включено. Сейчас Stars оплачивают выбранный тариф напрямую — не переводите средства вручную.</p></div><button class="primary-btn" data-action="plans">Перейти к тарифам</button>`);
+ if(name==='plans') showPlans();
+ if(name==='profile') openSection('profile');
+}
+document.addEventListener('click',e=>{
+ const close=e.target.closest('[data-close]'); if(close){closeModal();return;}
+ const tab=e.target.closest('[data-tab]'); if(tab){openSection(tab.dataset.tab);return;}
+ const act=e.target.closest('[data-action]'); if(act){action(act.dataset.action);return;}
+ const buy=e.target.closest('[data-buy]'); if(buy){buyPlan(buy.dataset.buy,buy);return;}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
+$('avatar').addEventListener('click',()=>openSection('profile'));
+(async()=>{
+ if(!initData){$('hello').textContent='Откройте приложение через Telegram-бота, чтобы войти.';$('balance').textContent='—';return;}
+ try{currentUser=await api('/api/me');$('hello').textContent=`Здравствуйте, ${currentUser.first_name||'пользователь'}.`;$('balance').textContent=currentUser.balance??'0';$('avatar').textContent=(currentUser.first_name||'B').slice(0,1).toUpperCase();}
+ catch(e){$('hello').textContent='Не удалось подтвердить Telegram-сессию. Откройте приложение из бота.';toast(e.message);}
 })();
