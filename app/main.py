@@ -348,6 +348,144 @@ async def admin_check(x_telegram_init_data: str = Header(default="")):
     return {"is_admin": bool(ADMIN_ID and str(tg_user["id"]) == ADMIN_ID)}
 
 
+class AdminBlockRequest(BaseModel):
+    blocked: bool
+
+
+class AdminPlanStatusRequest(BaseModel):
+    active: bool
+
+
+class AdminPromoRequest(BaseModel):
+    code: str
+    bonus_stars: int
+    max_uses: Optional[int] = None
+
+
+async def require_admin(init_data: str):
+    tg_user = current_user(init_data)
+    if not ADMIN_ID or str(tg_user.get("id")) != ADMIN_ID:
+        raise HTTPException(status_code=403, detail="Доступ только для администратора")
+    return int(tg_user["id"])
+
+
+async def audit_admin(conn, admin_id: int, action: str, target_id=None, details=None):
+    await conn.execute("""
+        INSERT INTO admin_audit_log (admin_telegram_id, action, target_telegram_id, details)
+        VALUES ($1,$2,$3,$4::jsonb)
+    """, admin_id, action, target_id, json.dumps(details or {}, ensure_ascii=False))
+
+
+@app.get("/api/admin/overview")
+async def admin_overview(x_telegram_init_data: str = Header(default="")):
+    admin_id = await require_admin(x_telegram_init_data)
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("""
+            SELECT
+              (SELECT COUNT(*) FROM app_users) AS users_total,
+              (SELECT COUNT(*) FROM app_users WHERE created_at >= NOW()-INTERVAL '7 days') AS users_week,
+              (SELECT COUNT(*) FROM user_subscriptions WHERE status='active' AND (ends_at IS NULL OR ends_at>NOW())) AS subscriptions_active,
+              (SELECT COUNT(*) FROM payment_records WHERE status='paid') AS payments_paid,
+              (SELECT COALESCE(SUM(total_amount),0) FROM payment_records WHERE status='paid') AS stars_revenue,
+              (SELECT COUNT(*) FROM campaigns) AS campaigns_total
+        """)
+        await audit_admin(conn, admin_id, "admin_overview_view")
+    return dict(row)
+
+
+@app.get("/api/admin/users")
+async def admin_users(q: str = "", limit: int = 50, x_telegram_init_data: str = Header(default="")):
+    await require_admin(x_telegram_init_data)
+    term = q.strip()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT u.telegram_id,u.username,u.first_name,u.last_name,u.is_blocked,u.created_at,
+                   COALESCE(w.balance_stars,0) AS balance_stars
+            FROM app_users u LEFT JOIN wallet_accounts w USING(telegram_id)
+            WHERE ($1='' OR u.username ILIKE '%'||$1||'%' OR u.first_name ILIKE '%'||$1||'%' OR u.telegram_id::text=$1)
+            ORDER BY u.created_at DESC LIMIT $2
+        """, term, max(1,min(limit,100)))
+    return [dict(x) for x in rows]
+
+
+@app.get("/api/admin/payments")
+async def admin_payments(limit: int = 50, x_telegram_init_data: str = Header(default="")):
+    await require_admin(x_telegram_init_data)
+    async with pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT p.id,p.telegram_id,p.total_amount,p.currency,p.status,p.created_at,p.paid_at,
+                   u.username,u.first_name
+            FROM payment_records p JOIN app_users u USING(telegram_id)
+            ORDER BY p.created_at DESC LIMIT $1
+        """, max(1,min(limit,100)))
+    return [dict(x) for x in rows]
+
+
+@app.get("/api/admin/subscriptions")
+async def admin_subscriptions(limit: int = 50, x_telegram_init_data: str = Header(default="")):
+    await require_admin(x_telegram_init_data)
+    async with pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT s.id,s.telegram_id,s.plan_code,s.service,s.status,s.starts_at,s.ends_at,
+                   u.username,u.first_name,p.title AS plan_title
+            FROM user_subscriptions s JOIN app_users u USING(telegram_id)
+            LEFT JOIN subscription_plans p ON p.code=s.plan_code
+            ORDER BY s.created_at DESC LIMIT $1
+        """, max(1,min(limit,100)))
+    return [dict(x) for x in rows]
+
+
+@app.get("/api/admin/plans")
+async def admin_plans(x_telegram_init_data: str = Header(default="")):
+    await require_admin(x_telegram_init_data)
+    async with pool.acquire() as conn:
+        rows = await conn.fetch("SELECT code,service,title,price_stars,duration_hours,duration_days,is_active,sort_order FROM subscription_plans ORDER BY service,sort_order")
+    return [dict(x) for x in rows]
+
+
+@app.post("/api/admin/users/{telegram_id}/block")
+async def admin_block_user(telegram_id: int, body: AdminBlockRequest, x_telegram_init_data: str = Header(default="")):
+    admin_id = await require_admin(x_telegram_init_data)
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            result = await conn.execute("""
+                UPDATE app_users SET is_blocked=$2, blocked_at=CASE WHEN $2 THEN NOW() ELSE NULL END, updated_at=NOW()
+                WHERE telegram_id=$1
+            """, telegram_id, body.blocked)
+            if result.endswith("0"):
+                raise HTTPException(status_code=404, detail="Пользователь не найден")
+            await audit_admin(conn, admin_id, "user_blocked" if body.blocked else "user_unblocked", telegram_id)
+    return {"ok": True, "telegram_id": telegram_id, "is_blocked": body.blocked}
+
+
+@app.post("/api/admin/plans/{code}/status")
+async def admin_plan_status(code: str, body: AdminPlanStatusRequest, x_telegram_init_data: str = Header(default="")):
+    admin_id = await require_admin(x_telegram_init_data)
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            result = await conn.execute("UPDATE subscription_plans SET is_active=$2 WHERE code=$1", code, body.active)
+            if result.endswith("0"):
+                raise HTTPException(status_code=404, detail="Тариф не найден")
+            await audit_admin(conn, admin_id, "plan_status_changed", details={"plan_code": code, "active": body.active})
+    return {"ok": True, "code": code, "is_active": body.active}
+
+
+@app.post("/api/admin/promos")
+async def admin_create_promo(body: AdminPromoRequest, x_telegram_init_data: str = Header(default="")):
+    admin_id = await require_admin(x_telegram_init_data)
+    code = body.code.strip().upper()
+    if not code or len(code)>40 or body.bonus_stars<1 or (body.max_uses is not None and body.max_uses<1):
+        raise HTTPException(status_code=400, detail="Проверьте код, бонус и лимит использований")
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            try:
+                await conn.execute("INSERT INTO promo_codes(code,bonus_stars,max_uses) VALUES($1,$2,$3)", code, body.bonus_stars, body.max_uses)
+            except asyncpg.UniqueViolationError:
+                raise HTTPException(status_code=409, detail="Такой промокод уже существует")
+            await audit_admin(conn, admin_id, "promo_created", details={"code":code,"bonus_stars":body.bonus_stars,"max_uses":body.max_uses})
+    return {"ok": True, "code": code}
+
+
 if STATIC_DIR.exists():
     assets = STATIC_DIR / "assets"
     if assets.exists():
