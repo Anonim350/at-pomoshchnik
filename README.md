@@ -1,50 +1,67 @@
 # Bat-Помощник
 
-Telegram Mini App foundation: mobile-first Silver Liquid Glass UI, FastAPI backend, Telegram Web App authentication and Neon PostgreSQL.
+Telegram Mini App: мобильный Silver Liquid Glass интерфейс, FastAPI backend, Telegram Web App authentication и Neon PostgreSQL.
 
-## Current stage
+## Что уже реализовано
 
-- [x] Repository and automated validation workflow
-- [x] Neon PostgreSQL database and initial application tables
-- [x] Telegram `initData` signature validation
-- [x] User profile and wallet initialization API
-- [x] Subscription-plan and activity read APIs
-- [x] Mobile-first frontend shell
-- [x] Render Blueprint (free web service)
-- [x] Telegram webhook registration, /start and /help handlers
-- [x] Telegram global menu button opening the Mini App
-- [ ] Telegram Stars invoices and verified payment callbacks
-- [ ] Admin dashboard and moderation tools
-- [ ] Campaign scheduling and delivery to explicitly authorized chats
-- [ ] Auto-reply rules and event processing
+- Telegram Web App: проверка подписи initData и автоматическая регистрация профиля.
+- Главный экран, отдельные модальные окна разделов, плавные переходы и мобильная навигация.
+- Профиль, баланс, список тарифов и журнал активности.
+- Инструкция по запуску и подключению, экран поддержки.
+- Создание счетов Telegram Stars (XTR) для выбранного тарифа.
+- Проверка pre_checkout_query и сверка пользователя, суммы и валюты.
+- Активация тарифа только после successful_payment от Telegram; повторная обработка платежа защищена блокировкой записи.
+- Webhook /start, /help и кнопка открытия Mini App (активация только после замены раскрытого токена).
+- Neon PostgreSQL: записи платежей, подписок, кошелька и активности.
 
-Features marked incomplete are not active yet. No real payment is charged and no campaign messages are sent by this foundation build.
+## Пока не включено
 
-## Stack
+- Доставка рекламных публикаций и планировщик задач.
+- Исполняемые правила автоответов.
+- Полноценная административная панель.
+- Автоматическое продление. Оно не включается без отдельного согласия и подтверждённого механизма списания.
+- Отдельное пополнение внутреннего кошелька: сейчас счёт выставляется за конкретный тариф напрямую в Telegram Stars.
 
-- Frontend: Vite, vanilla JavaScript, CSS
-- Backend: Python 3.12, FastAPI, asyncpg, httpx
-- Database: Neon PostgreSQL
-- Hosting: Render Blueprint
+Не показываем фиктивный статус: незапущенные сервисы явно помечены как следующий этап.
 
-## Required environment variables
+## Стек
 
-Set these in the Render service's Environment page. Never commit them to Git:
+- Frontend: Vite, vanilla JavaScript, CSS.
+- Backend: Python 3.12, FastAPI, asyncpg, httpx.
+- Database: Neon PostgreSQL.
+- Hosting: Render Blueprint (free web service).
 
-- `DATABASE_URL`: Neon connection string for the `bathelper` database.
-- `BOT_TOKEN`: token of the dedicated Telegram bot that will own this Mini App.
-- `ADMIN_ID`: numeric Telegram ID of the administrator.
-- `RENDER_EXTERNAL_URL`: supplied automatically by Render. For other hosts, set `PUBLIC_BASE_URL` to the public HTTPS app URL.
-- `TELEGRAM_WEBHOOK_ENABLED`: set to `true` only after replacing any exposed bot token in BotFather and updating `BOT_TOKEN` in Render.
-- `APP_ENV`: `production`.
+## Переменные окружения Render
 
-Do not send bot tokens or database passwords in chat. Store them only in the hosting provider's secret environment settings. If a token has been exposed, revoke it with BotFather and replace it in Render before relying on the bot integration.
+Задаются в Environment у сервиса. Секреты нельзя отправлять в чат или коммитить в Git:
 
-## Telegram integration
+- `DATABASE_URL` — строка подключения Neon.
+- `BOT_TOKEN` — токен выделенного Telegram-бота.
+- `ADMIN_ID` — числовой Telegram ID администратора.
+- `APP_ENV` — `production`.
+- `TELEGRAM_WEBHOOK_ENABLED` — `true` только после отзыва ранее раскрытого токена через BotFather и сохранения нового токена в Render.
+- `RENDER_EXTERNAL_URL` задаётся Render автоматически; для другого хостинга используйте `PUBLIC_BASE_URL`.
 
-When `TELEGRAM_WEBHOOK_ENABLED=true`, the app registers its HTTPS webhook using Telegram's `secret_token` header validation and configures the global Bot Menu Button as a Web App. The bot responds to `/start` and `/help` with an Open App button. It uses the same public URL as the deployed Mini App.
+После обновления секретов и включения webhook Render должен выполнить новый deploy. В логах ожидается сообщение `Telegram webhook and Mini App menu button configured`. Затем отправьте боту `/start`.
 
-## Local development
+## Платежи Telegram Stars
+
+1. Пользователь открывает Mini App из Telegram.
+2. Backend создаёт запись pending и вызывает Telegram `createInvoiceLink` с валютой XTR.
+3. Telegram присылает `pre_checkout_query`; сервер сверяет payload, владельца счёта, валюту и сумму.
+4. После `successful_payment` сервер повторно сверяет сумму и пользователя, помечает платёж paid и создаёт подписку в транзакции.
+5. Повторный update не создаёт вторую подписку.
+
+Сервер не принимает подтверждение оплаты от браузера. Все платежи должны подтверждаться Telegram webhook.
+
+## Запуск и проверка
+
+- Проверка здоровья: `GET /health`.
+- В Telegram: открыть бота, нажать `/start`, затем кнопку Mini App.
+- Счета открываются из раздела «Тарифы».
+- Не отправляйте Stars переводом на личный аккаунт и не передавайте поддержке пароли, коды входа или токены.
+
+## Локальная разработка
 
 ```bash
 pip install -r requirements.txt
@@ -53,17 +70,9 @@ cd ..
 uvicorn app.main:app --reload
 ```
 
-For local Telegram integration, set `PUBLIC_BASE_URL` to a public HTTPS tunnel URL before starting the server.
+## Важные ограничения
 
-## Deployment
-
-The Render Blueprint is in `render.yaml`. The current Blueprint creates only a free web service. A continuously running background worker is deferred because Render worker compute is paid.
-
-## Security notes
-
-- The backend verifies Telegram Web App `initData` with the bot token.
-- Webhook updates are validated using Telegram's `X-Telegram-Bot-Api-Secret-Token` header.
-- Administrator authorization uses the numeric Telegram ID, not a username.
-- Wallet balance must only be changed through a future server-side ledger/payment flow.
-- Telegram Stars payments must be verified from Telegram's successful payment update before any service activation.
-- Campaign delivery must be restricted to chats/channels where the bot has been explicitly added and granted the required permissions.
+- Telegram Bot API отправляет сообщения только от имени бота и только в чаты, где он присутствует и имеет нужные права.
+- Не автоматизируйте личные аккаунты через сбор паролей, OTP или облачных паролей.
+- Непрерывный worker на Render может потребовать платный ресурс; он не создан автоматически.
+- Ранее раскрытые токен бота и пароль БД нужно заменить в BotFather и Neon, а новые значения обновить в Render.
