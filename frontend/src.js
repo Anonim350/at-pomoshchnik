@@ -93,13 +93,18 @@ async function openAdmin(view='overview') {
  showModal('Админ-панель','<div class="loading-state">Загружаем данные…</div>');
  try {
   const overview=await api('/api/admin/overview');
-  const nav='<div class="admin-nav"><button class="secondary-btn" data-admin-view="overview">Обзор</button><button class="secondary-btn" data-admin-view="users">Пользователи</button><button class="secondary-btn" data-admin-view="payments">Платежи</button><button class="secondary-btn" data-admin-view="subscriptions">Подписки</button><button class="secondary-btn" data-admin-view="plans">Тарифы</button></div>';
+  const nav='<div class="admin-nav"><button class="secondary-btn" data-admin-view="overview">Обзор</button><button class="secondary-btn" data-admin-view="users">Пользователи</button><button class="secondary-btn" data-admin-view="payments">Платежи</button><button class="secondary-btn" data-admin-view="subscriptions">Подписки</button><button class="secondary-btn" data-admin-view="plans">Тарифы</button><button class="secondary-btn" data-admin-view="promos">Промокоды</button></div>';
   let body='';
   if(view==='overview') body='<div class="admin-stats">'+[['Пользователи',overview.users_total],['Новые за 7 дней',overview.users_week],['Активные подписки',overview.subscriptions_active],['Успешные платежи',overview.payments_paid],['Оборот Stars',overview.stars_revenue+' ⭐'],['Кампании',overview.campaigns_total]].map(([k,v])=>'<div class="info-card"><small>'+esc(k)+'</small><h2>'+esc(v)+'</h2></div>').join('')+'</div>';
   if(view==='users') { const rows=await api('/api/admin/users'); body=rows.length?rows.map(u=>'<div class="list-row"><b>'+esc([u.first_name,u.last_name].filter(Boolean).join(' ')||'Пользователь')+' · '+(u.username?'@'+esc(u.username):esc(u.telegram_id))+'</b><small>ID '+esc(u.telegram_id)+' · Баланс '+esc(u.balance_stars)+' ⭐ · '+(u.is_blocked?'Заблокирован':'Активен')+'</small><button class="secondary-btn" data-admin-block="'+esc(u.telegram_id)+'" data-blocked="'+(!u.is_blocked)+'">'+(u.is_blocked?'Разблокировать':'Заблокировать')+'</button></div>').join(''):'<div class="empty-state">Пользователей пока нет.</div>'; }
   if(view==='payments') { const rows=await api('/api/admin/payments'); body=rows.length?rows.map(p=>'<div class="list-row"><b>'+esc(p.first_name||'Пользователь')+' · '+esc(p.total_amount)+' ⭐</b><small>ID '+esc(p.telegram_id)+' · '+esc(p.status)+' · '+esc(new Date(p.created_at).toLocaleString('ru-RU'))+'</small></div>').join(''):'<div class="empty-state">Платежей пока нет.</div>'; }
   if(view==='subscriptions') { const rows=await api('/api/admin/subscriptions'); body=rows.length?rows.map(x=>'<div class="list-row"><b>'+esc(x.plan_title||x.plan_code)+'</b><small>'+esc(x.first_name||'Пользователь')+' · ID '+esc(x.telegram_id)+' · '+esc(x.status)+' · '+(x.ends_at?esc(new Date(x.ends_at).toLocaleString('ru-RU')):'Без срока окончания')+'</small></div>').join(''):'<div class="empty-state">Подписок пока нет.</div>'; }
   if(view==='plans') { const rows=await api('/api/admin/plans'); body=rows.map(p=>'<div class="list-row"><b>'+esc(p.title)+' · '+esc(p.price_stars)+' ⭐</b><small>'+esc(p.code)+' · '+(p.is_active?'Включён':'Отключён')+'</small><button class="secondary-btn" data-admin-plan="'+esc(p.code)+'" data-active="'+(!p.is_active)+'">'+(p.is_active?'Отключить':'Включить')+'</button></div>').join(''); }
+  if(view==='promos') {
+   const rows=await api('/api/admin/promos');
+   const list=rows.length?rows.map(p=>'<div class="list-row"><b>'+esc(p.code)+' · '+esc(p.bonus_stars)+' ⭐</b><small>'+esc(p.uses_count)+' использований'+(p.max_uses?' / '+esc(p.max_uses):'')+' · '+(p.is_active?'Активен':'Отключён')+'</small></div>').join(''):'<div class="empty-state">Промокодов пока нет.</div>';
+   body='<div class="info-card"><h3>Создать промокод</h3><form id="admin-promo-form"><label>Код</label><input name="code" maxlength="40" required placeholder="BATSTART"><label>Бонус, Stars</label><input name="bonus_stars" type="number" min="1" required placeholder="25"><label>Лимит использований (необязательно)</label><input name="max_uses" type="number" min="1" placeholder="Без лимита"><button class="primary-btn" type="submit">Создать</button></form></div>'+list;
+  }
   modalContent.innerHTML=nav+body;
  } catch(e) { modalContent.innerHTML='<div class="empty-state">'+esc(e.message)+'</div>'; }
 }
@@ -128,6 +133,15 @@ document.addEventListener('click',e=>{
  if(del){del.disabled=true;api('/api/auto-reply/rules/'+del.dataset.autoDelete,{method:'DELETE'}).then(()=>openAutoReply()).catch(err=>toast(err.message));}
 });
 document.addEventListener('submit',async e=>{
+ if(e.target?.id==='admin-promo-form') {
+  e.preventDefault(); const form=e.target,button=form.querySelector('button[type="submit"]');
+  const max=form.elements.max_uses.value;
+  const data={code:form.elements.code.value,bonus_stars:Number(form.elements.bonus_stars.value),max_uses:max?Number(max):null};
+  button.disabled=true;button.textContent='Создаём…';
+  try{await api('/api/admin/promos',{method:'POST',body:JSON.stringify(data)});toast('Промокод создан');openAdmin('promos');}
+  catch(err){toast(err.message);button.disabled=false;button.textContent='Создать';}
+  return;
+ }
  if(e.target?.id==='promo-form') {
   e.preventDefault(); const form=e.target,button=form.querySelector('button[type="submit"]');
   button.disabled=true;button.textContent='Проверяем…';
