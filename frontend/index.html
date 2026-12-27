@@ -9,20 +9,24 @@
 </head>
 <body>
   <div id="app">
-    <header class="topbar"><div class="brand"><span class="brand-mark">B</span><div><b>Bat-Помощник</b><small>Ваш цифровой помощник</small></div></div><div class="avatar" id="avatar">B</div></header>
+    <header class="topbar"><div class="brand"><span class="brand-mark">B</span><div><b>Bat-Помощник</b><small>Ваш цифровой помощник</small></div></div><button class="avatar" id="avatar" aria-label="Профиль">B</button></header>
     <main>
       <section class="welcome"><span class="eyebrow">ЛИЧНЫЙ КАБИНЕТ</span><h1>Всё важное<br><em>в одном месте.</em></h1><p id="hello">Подключаем Telegram-профиль…</p></section>
       <section class="balance glass"><div><span class="muted">Баланс</span><strong><span id="balance">—</span> <small>⭐</small></strong></div><span class="pill">Bat Wallet</span></section>
+      <div class="quick-actions"><button class="action-btn glass" data-action="plans">Выбрать тариф <span>↗</span></button><button class="action-btn glass" data-action="topup">Как оплатить <span>↗</span></button></div>
       <section class="section-head"><div><span class="eyebrow">ВОЗМОЖНОСТИ</span><h2>Центр управления</h2></div></section>
       <section class="tiles">
-        <button class="tile glass" data-tab="services"><span class="tile-icon">✦</span><b>Сервисы</b><small>Инструменты и настройки</small></button>
-        <button class="tile glass" data-tab="activity"><span class="tile-icon">◷</span><b>Активность</b><small>История действий</small></button>
-        <button class="tile glass" data-tab="subscriptions"><span class="tile-icon">◇</span><b>Подписки</b><small>Ваши возможности</small></button>
-        <button class="tile glass" data-tab="profile"><span class="tile-icon">◎</span><b>Профиль</b><small>Личные данные</small></button>
+        <button class="tile glass" data-tab="services"><span class="tile-icon">✦</span><b>Сервисы</b><small>Инструменты и настройки</small><span class="tile-arrow">↗</span></button>
+        <button class="tile glass" data-tab="activity"><span class="tile-icon">◷</span><b>Активность</b><small>История действий</small><span class="tile-arrow">↗</span></button>
+        <button class="tile glass" data-tab="subscriptions"><span class="tile-icon">◇</span><b>Подписки</b><small>Ваши возможности</small><span class="tile-arrow">↗</span></button>
+        <button class="tile glass" data-tab="profile"><span class="tile-icon">◎</span><b>Профиль</b><small>Личные данные</small><span class="tile-arrow">↗</span></button>
+        <button class="tile glass" data-action="guide"><span class="tile-icon">⌘</span><b>Инструкция</b><small>Запуск и подключение</small><span class="tile-arrow">↗</span></button>
+        <button class="tile glass" data-action="support"><span class="tile-icon">◌</span><b>Поддержка</b><small>Помощь по приложению</small><span class="tile-arrow">↗</span></button>
       </section>
-      <section id="panel" class="panel glass"><div class="panel-head"><div><span class="eyebrow">ОБЗОР</span><h2>Добро пожаловать</h2></div><span class="status-dot"></span></div><p class="muted">Выберите раздел, чтобы открыть инструменты Bat-Помощника.</p></section>
+      <section class="footer-note">Bat-Помощник · безопасная работа через Telegram</section>
     </main>
-    <nav class="bottom-nav"><button class="active" data-tab="home">⌂<small>Главная</small></button><button data-tab="services">✦<small>Сервисы</small></button><button data-tab="activity">◷<small>Активность</small></button><button data-tab="subscriptions">◇<small>Подписки</small></button><button data-tab="profile">◎<small>Профиль</small></button></nav>
+    <nav class="bottom-nav"><button class="active" data-tab="home">⌂<small>Главная</small></button><button data-tab="services">✦<small>Сервисы</small></button><button data-tab="activity">◷<small>Активность</small></button><button data-tab="subscriptions">◇<small>Тарифы</small></button><button data-tab="profile">◎<small>Профиль</small></button></nav>
+    <div id="modal" class="modal" aria-hidden="true"><div class="modal-backdrop" data-close></div><section class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-grabber"></div><header class="modal-head"><div><span class="eyebrow">BAT-ПОМОЩНИК</span><h2 id="modal-title">Раздел</h2></div><button class="close-btn" data-close aria-label="Закрыть">×</button></header><div id="modal-content" class="modal-content"></div></section></div>
     <div id="toast" role="status"></div>
   </div>
   <script type="module" src="/src.js"></script>
