@@ -1,4 +1,3 @@
-import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -40,9 +39,12 @@ def current_user(init_data: str):
     except Exception as exc:
         raise HTTPException(status_code=401, detail=str(exc))
 
-async def ensure_user(user: dict):
+def require_pool():
     if not pool:
-        raise HTTPException(status_code=503, detail="Database is not configured")
+        raise HTTPException(status_code=503, detail="Database is not configured or unavailable")
+
+async def ensure_user(user: dict):
+    require_pool()
     async with pool.acquire() as conn:
         await conn.execute("""
             INSERT INTO app_users (telegram_id, first_name, last_name, username, photo_url, created_at, updated_at)
@@ -52,7 +54,14 @@ async def ensure_user(user: dict):
               username=EXCLUDED.username, photo_url=EXCLUDED.photo_url, updated_at=NOW()
         """, int(user["id"]), user.get("first_name",""), user.get("last_name"),
              user.get("username"), user.get("photo_url"))
-        row = await conn.fetchrow("SELECT id, telegram_id, first_name, last_name, username, photo_url FROM app_users WHERE telegram_id=$1", int(user["id"]))
+        await conn.execute("""
+            INSERT INTO wallet_accounts (telegram_id, balance_stars, updated_at)
+            VALUES ($1, 0, NOW()) ON CONFLICT (telegram_id) DO NOTHING
+        """, int(user["id"]))
+        row = await conn.fetchrow("""
+            SELECT telegram_id, first_name, last_name, username, photo_url, language_code
+            FROM app_users WHERE telegram_id=$1
+        """, int(user["id"]))
         return dict(row)
 
 @app.get("/health")
@@ -72,23 +81,25 @@ async def me(x_telegram_init_data: str = Header(default="")):
     tg_user = current_user(x_telegram_init_data)
     user = await ensure_user(tg_user)
     async with pool.acquire() as conn:
-        wallet = await conn.fetchrow("SELECT balance FROM wallet_accounts WHERE user_id=$1", user["id"])
+        wallet = await conn.fetchrow("SELECT balance_stars FROM wallet_accounts WHERE telegram_id=$1", user["telegram_id"])
         subs = await conn.fetch("""
-            SELECT s.id, s.status, s.starts_at, s.ends_at, p.name AS plan_name
-            FROM user_subscriptions s LEFT JOIN subscription_plans p ON p.id=s.plan_id
-            WHERE s.user_id=$1 ORDER BY s.created_at DESC LIMIT 10
-        """, user["id"])
+            SELECT s.id, s.status, s.starts_at, s.ends_at, p.title AS plan_title, s.service
+            FROM user_subscriptions s LEFT JOIN subscription_plans p ON p.code=s.plan_code
+            WHERE s.telegram_id=$1 ORDER BY s.created_at DESC LIMIT 10
+        """, user["telegram_id"])
     user["is_admin"] = bool(ADMIN_ID and str(tg_user["id"]) == ADMIN_ID)
-    user["balance"] = str(wallet["balance"]) if wallet else "0"
+    user["balance"] = int(wallet["balance_stars"]) if wallet else 0
     user["subscriptions"] = [dict(x) for x in subs]
     return user
 
 @app.get("/api/plans")
 async def plans():
-    if not pool:
-        raise HTTPException(status_code=503, detail="Database is not configured")
+    require_pool()
     async with pool.acquire() as conn:
-        rows = await conn.fetch("SELECT id, name, category, price_stars, duration_hours, is_active FROM subscription_plans WHERE is_active=TRUE ORDER BY category, price_stars")
+        rows = await conn.fetch("""
+            SELECT code, service, title, price_stars, duration_hours, duration_days
+            FROM subscription_plans WHERE is_active=TRUE ORDER BY service, sort_order
+        """)
     return [dict(r) for r in rows]
 
 @app.get("/api/activity")
@@ -97,9 +108,9 @@ async def activity(x_telegram_init_data: str = Header(default=""), limit: int = 
     user = await ensure_user(tg_user)
     async with pool.acquire() as conn:
         rows = await conn.fetch("""
-            SELECT id, event_type, title, description, created_at
-            FROM activity_events WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2
-        """, user["id"], max(1, min(limit, 100)))
+            SELECT id, event_type, title, details, created_at
+            FROM activity_events WHERE telegram_id=$1 ORDER BY created_at DESC LIMIT $2
+        """, user["telegram_id"], max(1, min(limit, 100)))
     return [dict(r) for r in rows]
 
 @app.get("/api/admin/check")
@@ -108,7 +119,9 @@ async def admin_check(x_telegram_init_data: str = Header(default="")):
     return {"is_admin": bool(ADMIN_ID and str(tg_user["id"]) == ADMIN_ID)}
 
 if STATIC_DIR.exists():
-    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+    assets = STATIC_DIR / "assets"
+    if assets.exists():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
     @app.get("/{full_path:path}")
     async def frontend(full_path: str):
         candidate = STATIC_DIR / full_path
