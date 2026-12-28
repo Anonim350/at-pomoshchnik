@@ -12,6 +12,20 @@ function toast(message) {
   const el = $('toast'); el.textContent = message; el.classList.add('show');
   clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove('show'), 3000);
 }
+let resultRetry = null;
+function showResultNotice(type, title, description, buttonLabel='Закрыть', onAction=null) {
+  document.querySelector('.result-notice-overlay')?.remove();
+  resultRetry = onAction;
+  const good = type === 'success';
+  const mark = good
+    ? '<svg viewBox="0 0 64 64" aria-hidden="true"><circle class="result-ring" cx="32" cy="32" r="27"/><path class="result-check" d="M18 33.5 27 42l19-21"/></svg>'
+    : '<svg viewBox="0 0 64 64" aria-hidden="true"><circle class="result-ring" cx="32" cy="32" r="27"/><path class="result-cross" d="m22 22 20 20M42 22 22 42"/></svg>';
+  const overlay=document.createElement('div');
+  overlay.className='result-notice-overlay';
+  overlay.innerHTML='<section class="result-notice '+(good?'is-success':'is-error')+'" role="alertdialog" aria-modal="true"><div class="result-mark">'+mark+'</div><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p><button class="result-action" data-result-action>' + esc(buttonLabel) + '</button><button class="result-dismiss" data-result-dismiss aria-label="Закрыть">×</button></section>';
+  document.body.appendChild(overlay);
+  requestAnimationFrame(()=>overlay.classList.add('visible'));
+}
 function esc(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 async function api(path, options={}) {
   const res = await fetch(path, { ...options, headers: { ...headers, ...(options.headers || {}) } });
@@ -63,21 +77,34 @@ async function showPlans() {
  } catch(e){modalContent.innerHTML=`<div class="empty-state">${esc(e.message)}</div>`;}
 }
 async function buyPlan(code, button) {
- if(!initData){toast('Откройте приложение через Telegram');return;}
+ if(!initData){showResultNotice('error','Нужен вход через Telegram','Откройте Mini App из официального бота.');return;}
  button.disabled=true; button.textContent='Создаём счёт…';
  try {
   const invoice=await api('/api/payments/invoice',{method:'POST',body:JSON.stringify({plan_code:code})});
   if(!invoice.invoice_url) throw new Error('Telegram не вернул ссылку на оплату');
-  if(tg?.openInvoice) tg.openInvoice(invoice.invoice_url, status=>{ if(status==='paid'){toast('Оплата подтверждена. Обновите профиль через несколько секунд.');openSection('subscriptions');} else if(status==='failed') toast('Платёж не прошёл. Попробуйте ещё раз.'); else if(status==='cancelled') toast('Оплата отменена.'); });
+  if(tg?.openInvoice) tg.openInvoice(invoice.invoice_url, status=>{
+   const retry=()=>buyPlan(code,{disabled:false,textContent:'Оплатить'});
+   if(status==='paid'){
+    showResultNotice('success','Оплата прошла успешно','Тариф оплачен на '+invoice.amount+' ⭐. Telegram подтвердил платёж.','Готово',()=>openSection('subscriptions'));
+   } else if(status==='failed'){
+    showResultNotice('error','Оплата не прошла','Платёж не был подтверждён. Деньги не считаются списанными.','Повторить оплату',retry);
+   } else if(status==='cancelled'){
+    showResultNotice('error','Заказ отменён','Вы закрыли окно оплаты. Можно попробовать ещё раз.','Повторить оплату',retry);
+   }
+  });
   else window.open(invoice.invoice_url,'_blank','noopener');
- } catch(e){toast(e.message);} finally {button.disabled=false;button.textContent='Оплатить';}
+ } catch(e){
+  showResultNotice('error','Не удалось создать счёт',e.message,'Повторить',()=>buyPlan(code,{disabled:false,textContent:'Оплатить'}));
+ } finally {button.disabled=false;button.textContent='Оплатить';}
 }
 async function openAutoReply() {
  showModal('Автоответы','<div class="loading-state">Загружаем настройки…</div>');
  try {
-  const [settings,rules]=await Promise.all([api('/api/auto-reply/settings'),api('/api/auto-reply/rules')]);
+  const [settings,rules,chats]=await Promise.all([api('/api/auto-reply/settings'),api('/api/auto-reply/rules'),api('/api/auto-reply/chats')]);
+  const selected=new Set((settings.selected_chat_ids||[]).map(String));
+  const chatHtml=chats.length?chats.map(c=>'<label class="chat-select-row"><input type="checkbox" name="selected_chat_ids" value="'+esc(c.chat_id)+'" '+(selected.has(String(c.chat_id))?'checked':'')+'><span><b>'+esc(c.chat_title)+'</b><small>'+esc(c.chat_type)+' · права администратора подтверждены</small></span><i class="check-indicator">✓</i></label>').join(''):'<div class="empty-state">Нет подключённых чатов. Добавьте бота в группу, выдайте ему права администратора и откройте раздел заново.</div>';
   const ruleHtml=rules.length?rules.map(r=>'<div class="list-row"><b>'+esc(r.trigger_text)+'</b><small>'+esc(r.match_type)+' → '+esc(r.reply_text)+'</small><button class="secondary-btn" data-auto-delete="'+esc(r.id)+'">Удалить правило</button></div>').join(''):'<div class="empty-state">Правил пока нет.</div>';
-  modalContent.innerHTML='<div class="info-card"><h3>Режим работы</h3><form id="auto-settings-form"><label class="check-row"><input type="checkbox" name="enabled" '+(settings.enabled?'checked':'')+'> Включить автоответы</label><label>Режим</label><select name="mode"><option value="offline" '+(settings.mode==='offline'?'selected':'')+'>Не в сети</option><option value="busy" '+(settings.mode==='busy'?'selected':'')+'>Занят</option><option value="scheduled" '+(settings.mode==='scheduled'?'selected':'')+'>По расписанию (пока без расписания)</option></select><button class="primary-btn" type="submit">Сохранить настройки</button></form></div><div class="info-card"><h3>Новое правило</h3><form id="auto-rule-form"><label>Если сообщение содержит</label><input name="trigger_text" maxlength="300" required placeholder="Например: цена"><label>Ответ бота</label><textarea name="reply_text" rows="3" maxlength="1000" required placeholder="Например: Напишите администратору…"></textarea><label>Тип совпадения</label><select name="match_type"><option value="contains">Содержит фразу</option><option value="exact">Полное совпадение</option><option value="starts_with">Начинается с</option></select><button class="primary-btn" type="submit">Добавить правило</button></form></div><div class="info-card"><h3>Мои правила</h3>'+ruleHtml+'</div><p class="muted legal-note">Автоответы отправляются ботом только в подключённых группах, где у него подтверждены права администратора. От имени личного аккаунта Telegram бот отвечать не может.</p>';
+  modalContent.innerHTML='<form id="auto-settings-form"><div class="info-card"><h3>Состояние автоответчика</h3><label class="switch-row"><input type="checkbox" name="enabled" '+(settings.enabled?'checked':'')+'><span class="switch-ui"></span><span>Автоответчик включён</span></label><label>Режим</label><select name="mode"><option value="offline" '+(settings.mode==='offline'?'selected':'')+'>Не в сети</option><option value="busy" '+(settings.mode==='busy'?'selected':'')+'>Занят</option><option value="scheduled" disabled>По расписанию — скоро</option></select><label>Ответ по умолчанию</label><textarea name="default_reply" rows="3" maxlength="1000" placeholder="Ответ, если ни одно правило не подошло…">'+esc(settings.default_reply||'')+'</textarea><p class="muted legal-note">Пока используются режимы «Не в сети» и «Занят». Расписание и GPT-ответы не включены.</p></div><div class="info-card"><h3>Где отвечать</h3><p class="muted">Выберите только те группы, в которых хотите включить автоответы.</p><div class="chat-select-list">'+chatHtml+'</div></div><button class="primary-btn" type="submit">Сохранить настройки</button></form><div class="info-card"><h3>Правила ответов</h3><form id="auto-rule-form"><label>Если сообщение содержит</label><input name="trigger_text" maxlength="300" required placeholder="Например: цена"><label>Ответ бота</label><textarea name="reply_text" rows="3" maxlength="1000" required placeholder="Например: Напишите администратору…"></textarea><label>Тип совпадения</label><select name="match_type"><option value="contains">Содержит фразу</option><option value="exact">Полное совпадение</option><option value="starts_with">Начинается с</option></select><button class="primary-btn" type="submit">Добавить правило</button></form></div><div class="info-card"><h3>Мои правила</h3>'+ruleHtml+'</div><p class="muted legal-note">Работает через Telegram Bot API от имени бота. Личная Telegram-сессия, пароль и коды входа не используются.</p>';
  } catch(e) { modalContent.innerHTML='<div class="empty-state">'+esc(e.message)+'</div>'; }
 }
 async function openCampaigns() {
@@ -120,6 +147,12 @@ function action(name) {
  if(name==='profile') openSection('profile');
 }
 document.addEventListener('click',e=>{
+ const resultAction=e.target.closest('[data-result-action]');
+ const resultDismiss=e.target.closest('[data-result-dismiss]');
+ if(resultAction){const fn=resultRetry;document.querySelector('.result-notice-overlay')?.remove();resultRetry=null;if(fn)fn();return;}
+ if(resultDismiss){document.querySelector('.result-notice-overlay')?.remove();resultRetry=null;return;}
+ const resultBackdrop=e.target.classList?.contains('result-notice-overlay');
+ if(resultBackdrop){document.querySelector('.result-notice-overlay')?.remove();resultRetry=null;return;}
  const close=e.target.closest('[data-close]'); if(close){closeModal();return;}
  const tab=e.target.closest('[data-tab]'); if(tab){openSection(tab.dataset.tab);return;}
  const act=e.target.closest('[data-action]'); if(act){action(act.dataset.action);return;}
@@ -145,15 +178,15 @@ document.addEventListener('submit',async e=>{
  if(e.target?.id==='promo-form') {
   e.preventDefault(); const form=e.target,button=form.querySelector('button[type="submit"]');
   button.disabled=true;button.textContent='Проверяем…';
-  try{const result=await api('/api/promos/redeem',{method:'POST',body:JSON.stringify({code:form.elements.code.value})});toast('Зачислено '+result.bonus_stars+' ⭐');openSection('profile');}
-  catch(err){toast(err.message);button.disabled=false;button.textContent='Активировать';}
+  try{const result=await api('/api/promos/redeem',{method:'POST',body:JSON.stringify({code:form.elements.code.value})});currentUser=await api('/api/me');$('balance').textContent=currentUser.balance??'0';showResultNotice('success','Баланс успешно пополнен','На ваш баланс зачислено '+result.bonus_stars+' ⭐.','Открыть профиль',()=>openSection('profile'));}
+  catch(err){showResultNotice('error','Не удалось активировать промокод',err.message,'Повторить',()=>action('promo'));button.disabled=false;button.textContent='Активировать';}
   return;
  }
  if(e.target?.id==='auto-settings-form') {
   e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]');
-  const data={enabled:form.elements.enabled.checked,mode:form.elements.mode.value,default_reply:'',timezone:'Europe/Berlin'};
+  const data={enabled:form.elements.enabled.checked,mode:form.elements.mode.value,default_reply:form.elements.default_reply.value,timezone:'Europe/Berlin',selected_chat_ids:Array.from(form.querySelectorAll('input[name="selected_chat_ids"]:checked')).map(x=>Number(x.value))};
   button.disabled=true;button.textContent='Сохраняем…';
-  try{await api('/api/auto-reply/settings',{method:'PUT',body:JSON.stringify(data)});toast('Настройки сохранены');openAutoReply();}
+  try{await api('/api/auto-reply/settings',{method:'PUT',body:JSON.stringify(data)});showResultNotice('success','Настройки сохранены','Автоответчик будет работать только в выбранных чатах.','Понятно',()=>openAutoReply());}
   catch(err){toast(err.message);button.disabled=false;button.textContent='Сохранить настройки';}
   return;
  }
