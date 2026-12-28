@@ -207,19 +207,20 @@ async def process_group_auto_reply(message: dict):
     if chat.get("type") not in ("group","supergroup") or not text_value or sender.get("is_bot"):
         return
     async with pool.acquire() as conn:
-        owner_id=await conn.fetchval("""
-            SELECT telegram_id FROM campaign_targets
-            WHERE chat_id=$1 AND is_enabled=TRUE AND bot_is_admin=TRUE
-              AND posting_permission_verified=TRUE
-            ORDER BY created_at DESC LIMIT 1
-        """,int(chat["id"]))
-        if not owner_id:
+        owners=await conn.fetch("""
+            SELECT ct.telegram_id,ars.mode,ars.default_reply
+            FROM campaign_targets ct
+            JOIN auto_reply_settings ars ON ars.telegram_id=ct.telegram_id
+            WHERE ct.chat_id=$1 AND ct.is_enabled=TRUE AND ct.bot_is_admin=TRUE
+              AND ct.posting_permission_verified=TRUE AND ars.enabled=TRUE
+              AND ars.mode IN ('offline','busy')
+              AND (ars.schedule_json->'selected_chat_ids') ? $2::text
+        """,int(chat["id"]),str(int(chat["id"])))
+        # If several owners selected the same shared group, do not guess whose rules to use.
+        if len(owners)!=1:
             return
-        settings=await conn.fetchrow("""
-            SELECT enabled,mode,default_reply FROM auto_reply_settings WHERE telegram_id=$1
-        """,owner_id)
-        if not settings or not settings["enabled"] or settings["mode"] == "scheduled":
-            return
+        owner_id=owners[0]["telegram_id"]
+        default_reply=owners[0]["default_reply"]
         rules=await conn.fetch("""
             SELECT trigger_text,reply_text,match_type FROM auto_reply_rules
             WHERE telegram_id=$1 AND is_enabled=TRUE ORDER BY priority DESC,created_at DESC
@@ -232,6 +233,8 @@ async def process_group_auto_reply(message: dict):
         if matched:
             reply=rule["reply_text"]
             break
+    if not reply:
+        reply=default_reply.strip() or None
     if reply:
         await telegram_api("sendMessage",{
             "chat_id":chat["id"],
@@ -427,6 +430,7 @@ class AutoReplySettingsRequest(BaseModel):
     mode: str = "offline"
     default_reply: str = ""
     timezone: str = "Europe/Berlin"
+    selected_chat_ids: list[int] = []
 
 
 class AutoReplyRuleRequest(BaseModel):
@@ -436,31 +440,61 @@ class AutoReplyRuleRequest(BaseModel):
     priority: int = 0
 
 
+@app.get("/api/auto-reply/chats")
+async def list_auto_reply_chats(x_telegram_init_data: str = Header(default="")):
+    tg_user=current_user(x_telegram_init_data)
+    user=await ensure_user(tg_user)
+    async with pool.acquire() as conn:
+        rows=await conn.fetch("""
+            SELECT chat_id,chat_title,chat_type,bot_is_admin,posting_permission_verified,is_enabled
+            FROM campaign_targets
+            WHERE telegram_id=$1 AND is_enabled=TRUE AND bot_is_admin=TRUE
+              AND posting_permission_verified=TRUE
+            ORDER BY chat_title
+        """,user["telegram_id"])
+    return [dict(row) for row in rows]
+
+
 @app.get("/api/auto-reply/settings")
 async def get_auto_reply_settings(x_telegram_init_data: str = Header(default="")):
     tg_user=current_user(x_telegram_init_data)
     user=await ensure_user(tg_user)
     async with pool.acquire() as conn:
         row=await conn.fetchrow("SELECT enabled,mode,default_reply,timezone,schedule_json FROM auto_reply_settings WHERE telegram_id=$1",user["telegram_id"])
-    return dict(row) if row else {"enabled":False,"mode":"offline","default_reply":"","timezone":"Europe/Berlin","schedule_json":{}}
+    if not row:
+        return {"enabled":False,"mode":"offline","default_reply":"","timezone":"Europe/Berlin","selected_chat_ids":[]}
+    result=dict(row)
+    result["selected_chat_ids"]=(result.get("schedule_json") or {}).get("selected_chat_ids",[]) if isinstance(result.get("schedule_json"),dict) else []
+    return result
 
 
 @app.put("/api/auto-reply/settings")
 async def update_auto_reply_settings(body: AutoReplySettingsRequest, x_telegram_init_data: str = Header(default="")):
     tg_user=current_user(x_telegram_init_data)
     user=await ensure_user(tg_user)
-    if body.mode not in ("offline","busy","scheduled") or len(body.default_reply)>1000 or len(body.timezone)>64:
+    if body.mode not in ("offline","busy","scheduled") or len(body.default_reply)>1000 or len(body.timezone)>64 or len(body.selected_chat_ids)>100:
         raise HTTPException(status_code=400,detail="Некорректные настройки автоответов")
     async with pool.acquire() as conn:
+        allowed=await conn.fetch("""
+            SELECT chat_id FROM campaign_targets
+            WHERE telegram_id=$1 AND is_enabled=TRUE AND bot_is_admin=TRUE
+              AND posting_permission_verified=TRUE
+        """,user["telegram_id"])
+        allowed_ids={int(row["chat_id"]) for row in allowed}
+        if any(int(chat_id) not in allowed_ids for chat_id in body.selected_chat_ids):
+            raise HTTPException(status_code=400,detail="Выбран чат, который не подключён или не подтверждён")
+        schedule_json=json.dumps({"selected_chat_ids":[int(x) for x in body.selected_chat_ids]})
         row=await conn.fetchrow("""
-            INSERT INTO auto_reply_settings (telegram_id,enabled,mode,default_reply,timezone,updated_at)
-            VALUES ($1,$2,$3,$4,$5,NOW())
+            INSERT INTO auto_reply_settings (telegram_id,enabled,mode,default_reply,timezone,schedule_json,updated_at)
+            VALUES ($1,$2,$3,$4,$5,$6::jsonb,NOW())
             ON CONFLICT (telegram_id) DO UPDATE SET
               enabled=EXCLUDED.enabled,mode=EXCLUDED.mode,default_reply=EXCLUDED.default_reply,
-              timezone=EXCLUDED.timezone,updated_at=NOW()
-            RETURNING enabled,mode,default_reply,timezone
-        """,user["telegram_id"],body.enabled,body.mode,body.default_reply,body.timezone)
-    return dict(row)
+              timezone=EXCLUDED.timezone,schedule_json=EXCLUDED.schedule_json,updated_at=NOW()
+            RETURNING enabled,mode,default_reply,timezone,schedule_json
+        """,user["telegram_id"],body.enabled,body.mode,body.default_reply,body.timezone,schedule_json)
+    result=dict(row)
+    result["selected_chat_ids"]=[int(x) for x in body.selected_chat_ids]
+    return result
 
 
 @app.get("/api/auto-reply/rules")
