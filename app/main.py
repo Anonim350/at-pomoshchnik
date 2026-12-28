@@ -214,7 +214,7 @@ async def process_group_auto_reply(message: dict):
             WHERE ct.chat_id=$1 AND ct.is_enabled=TRUE AND ct.bot_is_admin=TRUE
               AND ct.posting_permission_verified=TRUE AND ars.enabled=TRUE
               AND ars.mode IN ('offline','busy')
-              AND (ars.schedule_json->'selected_chat_ids') ? $2::text
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(ars.schedule_json->'selected_chat_ids','[]'::jsonb)) AS selected_chat(id) WHERE selected_chat.id=$2::text)
         """,int(chat["id"]),str(int(chat["id"])))
         # If several owners selected the same shared group, do not guess whose rules to use.
         if len(owners)!=1:
@@ -464,7 +464,13 @@ async def get_auto_reply_settings(x_telegram_init_data: str = Header(default="")
     if not row:
         return {"enabled":False,"mode":"offline","default_reply":"","timezone":"Europe/Berlin","selected_chat_ids":[]}
     result=dict(row)
-    result["selected_chat_ids"]=(result.get("schedule_json") or {}).get("selected_chat_ids",[]) if isinstance(result.get("schedule_json"),dict) else []
+    schedule_data=result.get("schedule_json") or {}
+    if isinstance(schedule_data,str):
+        try:
+            schedule_data=json.loads(schedule_data)
+        except (TypeError,ValueError):
+            schedule_data={}
+    result["selected_chat_ids"]=schedule_data.get("selected_chat_ids",[]) if isinstance(schedule_data,dict) else []
     return result
 
 
