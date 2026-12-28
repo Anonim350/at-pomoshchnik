@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -200,11 +201,20 @@ async def register_chat_target(update: dict):
                 """, int(chat_id))
 
 
+AUTO_REPLY_LAST_SENT = {}
+
+
 async def process_group_auto_reply(message: dict):
     chat=message.get("chat") or {}
     sender=message.get("from") or {}
     text_value=(message.get("text") or "").strip()
-    if chat.get("type") not in ("group","supergroup") or not text_value or sender.get("is_bot"):
+    sender_id=int(sender.get("id",0) or 0)
+    chat_id=int(chat.get("id",0) or 0)
+    if chat.get("type") not in ("group","supergroup") or not text_value or sender.get("is_bot") or not sender_id or not chat_id:
+        return
+    throttle_key=(chat_id,sender_id)
+    now=time.monotonic()
+    if now-AUTO_REPLY_LAST_SENT.get(throttle_key,0)<30:
         return
     async with pool.acquire() as conn:
         owners=await conn.fetch("""
@@ -237,11 +247,17 @@ async def process_group_auto_reply(message: dict):
         reply=default_reply.strip() or None
     if reply:
         await telegram_api("sendMessage",{
-            "chat_id":chat["id"],
+            "chat_id":chat_id,
             "text":reply,
             "reply_to_message_id":message.get("message_id"),
             "allow_sending_without_reply":True
         })
+        AUTO_REPLY_LAST_SENT[throttle_key]=now
+        if len(AUTO_REPLY_LAST_SENT)>5000:
+            cutoff=now-600
+            for key,last_sent in list(AUTO_REPLY_LAST_SENT.items()):
+                if last_sent<cutoff:
+                    AUTO_REPLY_LAST_SENT.pop(key,None)
 
 
 async def handle_telegram_update(update: dict):
