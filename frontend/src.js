@@ -171,8 +171,8 @@ document.addEventListener('submit',async e=>{
   const max=form.elements.max_uses.value;
   const data={code:form.elements.code.value,bonus_stars:Number(form.elements.bonus_stars.value),max_uses:max?Number(max):null};
   button.disabled=true;button.textContent='Создаём…';
-  try{await api('/api/admin/promos',{method:'POST',body:JSON.stringify(data)});toast('Промокод создан');openAdmin('promos');}
-  catch(err){toast(err.message);button.disabled=false;button.textContent='Создать';}
+  try{await api('/api/admin/promos',{method:'POST',body:JSON.stringify(data)});showResultNotice('success','Промокод создан','Код сохранён и готов к активации.','Продолжить',()=>openAdmin('promos'));}
+  catch(err){showResultNotice('error','Не удалось создать промокод',err.message,'Повторить',()=>openAdmin('promos'));button.disabled=false;button.textContent='Создать';}
   return;
  }
  if(e.target?.id==='promo-form') {
@@ -194,8 +194,8 @@ document.addEventListener('submit',async e=>{
   e.preventDefault(); const form=e.target,button=form.querySelector('button[type="submit"]');
   const data=Object.fromEntries(new FormData(form).entries());
   button.disabled=true;button.textContent='Добавляем…';
-  try{await api('/api/auto-reply/rules',{method:'POST',body:JSON.stringify(data)});toast('Правило добавлено');openAutoReply();}
-  catch(err){toast(err.message);button.disabled=false;button.textContent='Добавить правило';}
+  try{await api('/api/auto-reply/rules',{method:'POST',body:JSON.stringify(data)});showResultNotice('success','Правило добавлено','Новое условие сохранено.','Готово',()=>openAutoReply());}
+  catch(err){showResultNotice('error','Не удалось добавить правило',err.message,'Повторить',()=>openAutoReply());button.disabled=false;button.textContent='Добавить правило';}
   return;
  }
  if(e.target?.id!=='campaign-create-form') return;
@@ -203,8 +203,8 @@ document.addEventListener('submit',async e=>{
  const form=e.target, button=form.querySelector('button[type="submit"]');
  const data=Object.fromEntries(new FormData(form).entries());
  button.disabled=true; button.textContent='Сохраняем…';
- try { await api('/api/campaigns',{method:'POST',body:JSON.stringify(data)}); toast('Черновик сохранён'); openCampaigns(); }
- catch(err) { toast(err.message); button.disabled=false; button.textContent='Сохранить черновик'; }
+ try { await api('/api/campaigns',{method:'POST',body:JSON.stringify(data)}); showResultNotice('success','Черновик сохранён','Кампания добавлена в список черновиков.','Открыть кампании',()=>openCampaigns()); }
+ catch(err) { showResultNotice('error','Не удалось сохранить черновик',err.message,'Повторить',()=>openCampaigns()); button.disabled=false; button.textContent='Сохранить черновик'; }
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
 $('avatar').addEventListener('click',()=>openSection('profile'));
